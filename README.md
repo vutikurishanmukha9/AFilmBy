@@ -118,6 +118,6 @@ For a proposed change, describe the writing workflow it improves and share the c
 
 ## License
 
-A FILM BY is free to use. **The project's source license is pending.**
+A FILM BY is free to use, and its source code is available under the MIT License. [License text](LICENSE)
 
 Bundled fonts and third-party dependencies carry their own licenses. Inter, Courier Prime, Noto Sans Telugu, and Noto Sans Devanagari are distributed under the SIL Open Font License 1.1.
