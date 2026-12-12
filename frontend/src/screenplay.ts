@@ -1,3 +1,5 @@
+import { isStudio, type Studio } from './studio'
+
 export const elements = [
   { kind: 'scene', label: 'Scene heading', shortcut: '1' },
   { kind: 'action', label: 'Action', shortcut: '2' },
@@ -25,6 +27,7 @@ export type Project = {
   titlePage: TitleField[]
   notes: string
   sceneNotes: Record<string, SceneNote>
+  studio?: Studio
 }
 
 export type Workspace = {
@@ -39,10 +42,27 @@ export const templates: Template[] = ['Feature film', 'Short film', 'Individual 
 export const sceneStatuses: SceneStatus[] = ['Draft', 'In progress', 'Complete']
 export const defaultSceneNote: SceneNote = { text: '', status: 'Draft' }
 export const scenePrefix = /^(?:(?:INT\.?\/EXT\.?|EXT\.?\/INT\.?|I\/E\.?|INT\.?|EXT\.?|EST\.?))(?=\s|$)/iu
-const shotCue = /^(?:CLOSE ON|CLOSE[- ]UP|WIDE SHOT|ANGLE ON|INSERT|POV|REVERSE ANGLE):/iu
+const shotNote = '[[A FILM BY: shot]]'
+const transitionCue = /^(?:[A-Z][A-Z0-9 .’'()&/-]* TO:|FADE IN:|FADE OUT[.:]?)$/u
+const isSpeech = (kind?: ElementKind) => kind === 'dialogue' || kind === 'parenthetical'
+const isCharacterCue = (text: string) => /\p{Lu}/u.test(text) && text === text.toUpperCase() && !/^[#=~>/*!@.\[]/u.test(text)
 
 export function makeProject(title: string, template: Template = 'Feature film', blocks: Block[] = []): Project {
-  return { version: 1, id: crypto.randomUUID(), title, template, updatedAt: Date.now(), blocks: blocks.length ? blocks : [{ kind: 'scene', text: '', id: crypto.randomUUID() }], titlePage: [], notes: '', sceneNotes: {} }
+  return { version: 1, id: crypto.randomUUID(), title, template, updatedAt: Date.now(), blocks: identifyBlocks(blocks.length ? blocks : [{ kind: 'scene', text: '' }]), titlePage: [], notes: '', sceneNotes: {} }
+}
+
+export function identifyBlocks(blocks: Block[]) {
+  const seen = new Set<string>()
+  return blocks.map((block) => {
+    const id = block.id && !seen.has(block.id) ? block.id : crypto.randomUUID()
+    seen.add(id)
+    return id === block.id ? block : { ...block, id }
+  })
+}
+
+export function normalizeProject(project: Project) {
+  const repaired = repairPageBreakText(project)
+  return { ...repaired, blocks: identifyBlocks(repaired.blocks.length ? repaired.blocks : [{ kind: 'action', text: '' }]) }
 }
 
 export function newWorkspace(): Workspace {
@@ -79,12 +99,21 @@ export function words(text: string) {
 }
 
 export function sceneLabel(heading: string) {
-  const prefix = heading.match(scenePrefix)?.[0]
-  const description = heading.replace(/^\.?(?:INT\.?\/EXT\.?|EXT\.?\/INT\.?|I\/E\.?|INT\.?|EXT\.?|EST\.?)\s+/iu, '').replace(/\s+#.*#$/u, '')
+  const text = heading.trim()
+  const prefix = text.match(scenePrefix)?.[0]
+  const description = text.slice(prefix?.length ?? 0).replace(/\s+#.*#$/u, '').trim()
   const separator = description.match(/\s+[-–—]\s+(?=[^-–—]+$)/u)
   const location = separator?.index === undefined ? description : description.slice(0, separator.index)
   const time = separator?.index === undefined ? '' : description.slice(separator.index + separator[0].length)
   return { prefix, location: location.trim(), time: time.trim() }
+}
+
+export function characterName(name: string) {
+  return name.replace(/(?:\s*\([^()]*\))+\s*\^?$/u, '').trim().replace(/\s*\^$/u, '').toUpperCase()
+}
+
+export function speakingCharacters(blocks: Block[]) {
+  return [...new Set(blocks.filter((block) => block.kind === 'character').map((block) => characterName(block.text)).filter(Boolean))]
 }
 
 export function parseFountain(source: string) {
@@ -93,7 +122,7 @@ export function parseFountain(source: string) {
   const knownFirstField = /^(?:title|credit|authors?|source|draft date|contact|copyright|notes):/iu
   let offset = 0
   if (knownFirstField.test(lines[0] ?? '')) {
-    while (offset < lines.length && lines[offset]) {
+    while (offset < lines.length && lines[offset].trim()) {
       const field = /^([^:\s][^:]*):[ \t]*(.*)$/u.exec(lines[offset])
       const previous = titlePage.at(-1)
       if (field) titlePage.push({ key: field[1], value: field[2] })
@@ -117,40 +146,43 @@ export function parseFountain(source: string) {
     let kind: ElementKind = 'action'
     let text = line
 
-    if (line.startsWith('!')) {
+    if (inSpeech) {
+      kind = /^\(.*\)$/u.test(line) ? 'parenthetical' : 'dialogue'
+    } else if (line === shotNote && following?.startsWith('!') && following.length > 1) {
+      kind = 'shot'
+      text = following.slice(1)
+      index += 1
+    } else if (line.startsWith('!')) {
       text = line.slice(1)
-      if (shotCue.test(text)) kind = 'shot'
     } else if (/^={3,}$/u.test(line)) {
       kind = 'pageBreak'
       text = ''
     } else if ((start && !following && scenePrefix.test(line)) || /^\.[^.\s]/u.test(line)) {
       kind = 'scene'
       text = line.replace(/^\./u, '')
-    } else if (/^>(?!.*<\s*$)/u.test(line) || (start && !following && (/^[^a-z]+TO:$/u.test(line) || /^FADE (?:IN:|OUT\.?$)/u.test(line)))) {
+    } else if (/^>(?!.*<\s*$)/u.test(line) || (start && !following && transitionCue.test(line))) {
       kind = 'transition'
       text = line.replace(/^>\s*/u, '')
-    } else if (start && following && (line.startsWith('@') || (/\p{Lu}/u.test(line) && line === line.toUpperCase() && !/^[#=~>/*[]/u.test(line)))) {
+    } else if (start && (line.startsWith('@') || (following && isCharacterCue(line)))) {
       kind = 'character'
       text = line.replace(/^@/u, '')
-    } else if (inSpeech) {
-      kind = /^\(.*\)$/u.test(line) ? 'parenthetical' : 'dialogue'
     }
 
-    inSpeech = kind === 'character' || kind === 'parenthetical' || kind === 'dialogue'
+    inSpeech = kind === 'character' || isSpeech(kind)
     blocks.push({ kind, text, ...(kind === 'scene' ? { id: crypto.randomUUID() } : {}) })
   }
   return { title: titlePage.find(({ key }) => key.toLowerCase() === 'title')?.value.replace(/\n/gu, ' '), titlePage, blocks }
 }
 
-function fountainLine({ kind, text }: Block) {
+function fountainLine({ kind, text }: Block, next?: ElementKind) {
   switch (kind) {
     case 'scene': return scenePrefix.test(text) ? text : `.${text}`
-    case 'character': return /\p{Lu}/u.test(text) && text === text.toUpperCase() && !text.startsWith('@') ? text : `@${text}`
+    case 'character': return isSpeech(next) && isCharacterCue(text) ? text : `@${text}`
     case 'parenthetical': return /^\(.*\)$/u.test(text) ? text : `(${text})`
     case 'transition': return `> ${text}`
-    case 'shot': return `!${text}`
+    case 'shot': return `${shotNote}\n!${text}`
     case 'pageBreak': return '==='
-    case 'action': return scenePrefix.test(text) || /^[.@!>]/u.test(text) || /^={3,}$/u.test(text) || /^FADE (?:IN|OUT)/u.test(text) || /^[^a-z]+TO:$/u.test(text) ? `!${text}` : text
+    case 'action': return scenePrefix.test(text) || /^[.@!>]/u.test(text) || /^={3,}$/u.test(text) || text === shotNote || transitionCue.test(text) ? `!${text}` : text
     default: return text
   }
 }
@@ -159,37 +191,48 @@ export function toFountain(project: Project) {
   const title = [`Title: ${project.title.replace(/\s+/gu, ' ')}`, ...project.titlePage
     .filter(({ key }) => key.toLowerCase() !== 'title')
     .map(({ key, value }) => value.includes('\n') ? `${key}:\n   ${value.replace(/\n/gu, '\n   ')}` : `${key}: ${value}`)]
-  let body = ''
-  let inSpeech = false
-  for (const block of project.blocks) {
-    if (!block.text.trim() && block.kind !== 'pageBreak') continue
-    const continuation = block.kind === 'dialogue' || block.kind === 'parenthetical'
-    if (body) body += continuation && inSpeech ? '\n' : '\n\n'
-    body += fountainLine(block)
-    inSpeech = continuation || block.kind === 'character'
-  }
+  const body = formatBlocks(project, fountainLine)
   return `${title.join('\n')}\n\n${body}\n`
 }
 
 export function toPlainText(project: Project) {
-  const offsets = { character: 24, dialogue: 10, parenthetical: 16, transition: 49 }
-  return project.blocks.filter(({ text, kind }) => text.trim() || kind === 'pageBreak').map(({ kind, text }) => {
+  const offsets: Partial<Record<ElementKind, number>> = { character: 24, dialogue: 10, parenthetical: 16, transition: 49 }
+  const uppercase: ElementKind[] = ['scene', 'character', 'transition', 'shot']
+  return formatBlocks(project, ({ kind, text }) => {
     if (kind === 'pageBreak') return '\f'
-    const prefix = kind in offsets ? ' '.repeat(offsets[kind as keyof typeof offsets]) : ''
-    return `${prefix}${text}${kind === 'character' || kind === 'parenthetical' ? '' : '\n'}`
-  }).join('\n')
+    return ' '.repeat(offsets[kind] ?? 0) + (uppercase.includes(kind) ? text.toUpperCase() : text)
+  })
+}
+
+function formatBlocks(project: Project, format: (block: Block, next?: ElementKind) => string) {
+  const blocks = repairPageBreakText(project).blocks.filter(({ text, kind }) => text.trim() || kind === 'pageBreak')
+  return blocks.map((block, index) => {
+    const previous = blocks[index - 1]?.kind
+    const sameSpeech = isSpeech(block.kind) && (previous === 'character' || isSpeech(previous))
+    return (index === 0 ? '' : sameSpeech ? '\n' : '\n\n') + format(block, blocks[index + 1]?.kind)
+  }).join('')
+}
+
+export function repairPageBreakText(project: Project): Project {
+  if (!project.blocks.some(({ kind, text }) => kind === 'pageBreak' && text)) return project
+  return { ...project, blocks: project.blocks.flatMap((block): Block[] => {
+    if (block.kind !== 'pageBreak' || !block.text) return [block]
+    return [{ kind: 'pageBreak', text: '' }, { kind: 'action', text: block.text }]
+  }) }
 }
 
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
+const isBlock = (block: unknown) => record(block) && elements.some(({ kind }) => kind === block.kind)
+  && typeof block.text === 'string' && (block.id === undefined || typeof block.id === 'string')
+const validNotes = (notes: unknown) => record(notes) && Object.values(notes).every((note) =>
+  record(note) && typeof note.text === 'string' && sceneStatuses.some((status) => status === note.status))
 
 export function isProject(value: unknown): value is Project {
   return record(value) && value.version === 1 && typeof value.id === 'string' && typeof value.title === 'string'
     && templates.some((template) => template === value.template) && typeof value.updatedAt === 'number'
-    && typeof value.notes === 'string' && Array.isArray(value.blocks) && value.blocks.every((block) =>
-      record(block) && elements.some(({ kind }) => kind === block.kind) && typeof block.text === 'string' && (block.id === undefined || typeof block.id === 'string'))
+    && typeof value.notes === 'string' && Array.isArray(value.blocks) && value.blocks.every(isBlock)
     && Array.isArray(value.titlePage) && value.titlePage.every((field) => record(field) && typeof field.key === 'string' && typeof field.value === 'string')
-    && record(value.sceneNotes) && Object.values(value.sceneNotes).every((note) =>
-      record(note) && typeof note.text === 'string' && sceneStatuses.some((status) => status === note.status))
+    && validNotes(value.sceneNotes) && (value.studio === undefined || isStudio(value.studio, isBlock, validNotes))
 }
 
 export function parseWorkspace(raw: string) {
@@ -199,5 +242,5 @@ export function parseWorkspace(raw: string) {
     || (value.theme !== 'light' && value.theme !== 'dark') || typeof value.zoom !== 'number' || value.zoom < 50 || value.zoom > 200) {
     throw new Error('This workspace file is invalid or uses an unsupported version.')
   }
-  return { version: 1, projects: value.projects, activeId: value.activeId, theme: value.theme, zoom: value.zoom } satisfies Workspace
+  return { version: 1, projects: value.projects.map(normalizeProject), activeId: value.activeId, theme: value.theme, zoom: value.zoom } satisfies Workspace
 }

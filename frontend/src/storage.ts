@@ -1,10 +1,12 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { open, save } from '@tauri-apps/plugin-dialog'
-import { readTextFile, writeTextFile } from '@tauri-apps/plugin-fs'
-import { isProject, makeProject, parseFountain, parseWorkspace, type Project, type Workspace } from './screenplay'
+import { readFile, readTextFile, writeTextFile } from '@tauri-apps/plugin-fs'
+import { fromFdx } from './fdx'
+import { isProject, makeProject, normalizeProject, parseFountain, parseWorkspace, type Project, type Workspace } from './screenplay'
 
 const storageKey = 'a-filmby.workspace.v1'
 const backupKey = 'a-filmby.backup.v1'
+const basename = (path: string) => path.split(/[/\\]/u).at(-1) ?? ''
 let preserveBackup = false
 
 export const desktop = isTauri()
@@ -56,33 +58,57 @@ export function projectFromFile(name: string, text: string): Project {
   if (/\.filmby$/iu.test(name)) {
     const project: unknown = JSON.parse(text)
     if (!isProject(project)) throw new Error('This A FILM BY project is invalid or uses an unsupported version.')
-    return { ...project, id: crypto.randomUUID(), updatedAt: Date.now() }
+    return { ...normalizeProject(project), id: crypto.randomUUID(), updatedAt: Date.now() }
   }
+  const filename = name.replace(/\.[^.]+$/u, '') || 'Untitled Screenplay'
+  if (/\.fdx$/iu.test(name)) return fromFdx(text, filename)
   const parsed = parseFountain(text.replace(/\f/gu, '\n\n===\n\n'))
-  const filename = name.replace(/\.[^.]+$/u, '')
   const project = makeProject(parsed.title?.trim() || filename || 'Untitled Screenplay', 'Feature film', parsed.blocks)
   return { ...project, titlePage: parsed.titlePage }
 }
 
+async function openPdf(name: string, bytes: Uint8Array) {
+  const { projectFromPdf } = await import('./pdf-import')
+  return projectFromPdf(name.replace(/\.pdf$/iu, '') || 'Untitled Screenplay', bytes)
+}
+
+function openFdx(name: string, bytes: Uint8Array) {
+  const [first, second] = bytes
+  const littleEndian = first === 0xff && second === 0xfe || first === 0x3c && second === 0
+  const bigEndian = first === 0xfe && second === 0xff || first === 0 && second === 0x3c
+  const encoding = littleEndian ? 'utf-16le' : bigEndian ? 'utf-16be' : 'utf-8'
+  return projectFromFile(name, new TextDecoder(encoding).decode(bytes))
+}
+
+export async function openBrowserProject(file: File) {
+  if (/\.pdf$/iu.test(file.name)) return openPdf(file.name, new Uint8Array(await file.arrayBuffer()))
+  if (/\.fdx$/iu.test(file.name)) return openFdx(file.name, new Uint8Array(await file.arrayBuffer()))
+  return projectFromFile(file.name, await file.text())
+}
+
 export async function openDesktopProject() {
-  const path = await open({ multiple: false, filters: [{ name: 'Screenplay files', extensions: ['filmby', 'fountain', 'txt'] }] })
+  const path = await open({ multiple: false, filters: [{ name: 'Screenplay files', extensions: ['filmby', 'fountain', 'txt', 'fdx', 'pdf'] }] })
   if (!path) return null
-  return projectFromFile(path.split(/[/\\]/u).at(-1) ?? '', await readTextFile(path))
+  if (/\.pdf$/iu.test(path)) return openPdf(basename(path), await readFile(path))
+  if (/\.fdx$/iu.test(path)) return openFdx(basename(path), await readFile(path))
+  return projectFromFile(basename(path), await readTextFile(path))
 }
 
 export async function exportFile(title: string, extension: string, contents: string) {
   const filename = (title.replace(/[<>:"/\\|?*\u0000-\u001F]+/gu, '_').replace(/[. ]+$/u, '') || 'Screenplay') + '.' + extension
   if (desktop) {
     const path = await save({ defaultPath: filename, filters: [{ name: extension.toUpperCase(), extensions: [extension] }] })
-    if (!path) return false
+    if (!path) return null
     await writeTextFile(path, contents)
-    return true
+    return basename(path)
   }
-  const url = URL.createObjectURL(new Blob([contents], { type: extension === 'filmby' ? 'application/json' : 'text/plain;charset=utf-8' }))
+  const mime = { filmby: 'application/json', fdx: 'application/xml' }
+  const type = mime[extension as keyof typeof mime] ?? 'text/plain;charset=utf-8'
+  const url = URL.createObjectURL(new Blob([contents], { type }))
   const link = document.createElement('a')
   link.href = url
   link.download = filename
   link.click()
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-  return true
+  return filename
 }

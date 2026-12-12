@@ -8,5 +8,7 @@ import '@fontsource/noto-sans-devanagari/400.css'
 import '@fontsource/noto-sans-devanagari/700.css'
 import { App } from './App'
 import './styles.css'
+import './studio.css'
+import './home.css'
 
 createRoot(document.getElementById('root')!).render(<App />)
