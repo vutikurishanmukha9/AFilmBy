@@ -5,9 +5,10 @@ import type { Editor } from '@tiptap/core'
 import { NodeSelection } from '@tiptap/pm/state'
 import { confirm } from '@tauri-apps/plugin-dialog'
 import {
-  AlignLeft, ArrowDown, ArrowDownToLine, ArrowUp, AudioLines, BookOpen, Check, ChevronDown, CircleAlert, Clapperboard,
-  Copy, Crosshair, FileDown, FilePlus2, FileText, FolderOpen, House, Info, Keyboard, List, Maximize, Minimize,
-  Mic, Minus, Moon, PanelLeft, PanelRight, PenLine, Plus, Printer, Redo2, Search, Sun, Timer, Trash2, Undo2, X,
+  AlignLeft, ArrowDown, ArrowDownToLine, ArrowRight, ArrowUp, AudioLines, BookOpen, Check, ChevronDown, CircleAlert, Clapperboard,
+  Copy, Crosshair, FileDown, FilePlus2, FileText, FolderOpen, House, Info, Keyboard, List, Maximize, MessageSquare, Mic, Minimize,
+  Minus, Moon, NotebookPen, PanelLeft, PanelRight, Parentheses, PenLine, Plus, Printer, Redo2, Search, SeparatorHorizontal, Sun,
+  Timer, Trash2, Undo2, UserRound, Users, Video, X, type LucideIcon,
 } from 'lucide-react'
 import { DictationPanel, useDictation } from './DictationPanel'
 import { editorContent, PageBreak, readBlocks, remapPageLocks, Screenplay, ScreenplayText, ScriptBlock, setKind } from './editor'
@@ -30,7 +31,20 @@ const twoDigits = (index: number) => String(index).padStart(2, '0')
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error)
 type SaveState = 'saved' | 'pending' | 'error'
 type ModalName = 'library' | 'new' | 'rename' | 'delete' | 'shortcuts' | 'about' | 'writingTools'
-type InspectorTab = 'Scene' | 'Characters' | 'Notes'
+const inspectorTabs = { Scene: Clapperboard, Characters: Users, Notes: NotebookPen }
+type InspectorTab = keyof typeof inspectorTabs
+type WriterPanel = 'navigator' | 'inspector'
+const compactWriterQuery = '(max-width: 1400px)'
+const elementIcons = {
+  scene: Clapperboard,
+  action: AlignLeft,
+  character: UserRound,
+  dialogue: MessageSquare,
+  parenthetical: Parentheses,
+  transition: ArrowRight,
+  shot: Video,
+  pageBreak: SeparatorHorizontal,
+} satisfies Record<ElementKind, LucideIcon>
 
 function IconButton({ label, children, onClick, disabled, pressed }: {
   label: string; children: ReactNode; onClick: () => void; disabled?: boolean; pressed?: boolean
@@ -266,8 +280,9 @@ function Writer({ project, workspace, changeWorkspace, saveState, persist, notic
   const [template, setTemplate] = useState<Template>('Feature film')
   const [deleteId, setDeleteId] = useState<string | null>(null)
   const [focusMode, setFocusMode] = useState(false)
-  const [navVisible, setNavVisible] = useState(() => window.innerWidth > 760)
-  const [inspectorVisible, setInspectorVisible] = useState(() => window.innerWidth > 1100)
+  const [compactWriter, setCompactWriter] = useState(() => window.matchMedia(compactWriterQuery).matches)
+  const [dockedPanels, setDockedPanels] = useState({ navigator: true, inspector: true })
+  const [overlayPanel, setOverlayPanel] = useState<WriterPanel | null>(null)
   const [tab, setTab] = useState<InspectorTab>('Scene')
   const [sceneFilter, setSceneFilter] = useState('')
   const [findOpen, setFindOpen] = useState(false)
@@ -283,26 +298,26 @@ function Writer({ project, workspace, changeWorkspace, saveState, persist, notic
   const dictationTrigger = useRef<HTMLButtonElement>(null)
   const plannerButton = useRef<HTMLButtonElement>(null)
   const plannerHeading = useRef<HTMLHeadingElement>(null)
+  const plannerWorkspace = useRef<HTMLElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const findInput = useRef<HTMLInputElement>(null)
+  const navVisible = !focusMode && (compactWriter ? overlayPanel === 'navigator' : dockedPanels.navigator)
+  const inspectorVisible = !focusMode && (compactWriter ? overlayPanel === 'inspector' : dockedPanels.inspector)
 
   useEffect(() => {
     if (!homeOpen && plannerOpen) plannerHeading.current?.focus()
   }, [homeOpen, plannerOpen])
 
   useEffect(() => {
-    const compact = window.matchMedia('(max-width: 760px)')
-    const medium = window.matchMedia('(max-width: 1100px)')
-    const collapseNav = (event: MediaQueryListEvent) => { if (event.matches) setNavVisible(false) }
-    const collapseInspector = (event: MediaQueryListEvent) => { if (event.matches) setInspectorVisible(false) }
-    compact.addEventListener('change', collapseNav)
-    compact.addEventListener('change', collapseInspector)
-    medium.addEventListener('change', collapseInspector)
-    return () => {
-      compact.removeEventListener('change', collapseNav)
-      compact.removeEventListener('change', collapseInspector)
-      medium.removeEventListener('change', collapseInspector)
-    }
+    plannerWorkspace.current?.scrollTo(0, 0)
+  }, [productionTab])
+
+  useEffect(() => {
+    const query = window.matchMedia(compactWriterQuery)
+    const resize = (event: MediaQueryListEvent) => setCompactWriter(event.matches)
+    query.addEventListener('change', resize)
+    setCompactWriter(query.matches)
+    return () => query.removeEventListener('change', resize)
   }, [])
 
   const updateProject = (update: (current: Project) => Project) => changeWorkspace((previous) => ({
@@ -440,17 +455,10 @@ function Writer({ project, workspace, changeWorkspace, saveState, persist, notic
     setModal('library')
   }
 
-  function togglePanel(panel: 'navigator' | 'inspector') {
-    const narrow = window.matchMedia('(max-width: 760px)').matches
-    const opening = focusMode || !(panel === 'navigator' ? navVisible : inspectorVisible)
+  function togglePanel(panel: WriterPanel) {
     if (focusMode) setFocusMode(false)
-    if (panel === 'navigator') {
-      setNavVisible(opening)
-      if (narrow && opening) setInspectorVisible(false)
-    } else {
-      setInspectorVisible(opening)
-      if (narrow && opening) setNavVisible(false)
-    }
+    if (compactWriter) setOverlayPanel((previous) => !focusMode && previous === panel ? null : panel)
+    else setDockedPanels((previous) => ({ ...previous, [panel]: focusMode || !previous[panel] }))
   }
 
   function openNew() {
@@ -536,6 +544,7 @@ function Writer({ project, workspace, changeWorkspace, saveState, persist, notic
       else if (findOpen) { closeFinder(); editor?.commands.focus() }
       else if (preview) setPreview(false)
       else if (focusMode) setFocusMode(false)
+      else if (compactWriter && overlayPanel) setOverlayPanel(null)
       return
     }
     if ((!event.ctrlKey && !event.metaKey) || event.altKey || modal) return
@@ -560,6 +569,7 @@ function Writer({ project, workspace, changeWorkspace, saveState, persist, notic
 
   const visibleScenes = scenes.map((scene, index) => ({ ...scene, number: index + 1 })).filter((scene) => (scene.text.trim() || scene.title).toLowerCase().includes(sceneFilter.trim().toLowerCase()))
   const activeElement = elements.find((element) => element.kind === kind) ?? elements[1]
+  const ActiveElementIcon = elementIcons[activeElement.kind]
   const zoom = workspace.zoom
   const dark = workspace.theme === 'dark'
   const planningCrew = !homeOpen && plannerOpen && productionTab === '24 Crafts'
@@ -597,9 +607,9 @@ function Writer({ project, workspace, changeWorkspace, saveState, persist, notic
           onClick={() => { setPlannerOpen(!plannerOpen); if (plannerOpen) plannerButton.current?.focus() }}>
           {plannerOpen ? <PenLine size={16} /> : <Clapperboard size={16} />}<span>{plannerOpen ? 'Back to writing' : 'Production planner'}</span>
         </button>
-        {!plannerOpen && <button type="button" className="button subtle focus-button" aria-label={focusMode ? 'Exit focus mode' : 'Enter focus mode'} aria-pressed={focusMode} title={focusMode ? 'Exit focus mode' : 'Enter focus mode'} onClick={() => setFocusMode(!focusMode)}>
+        <button type="button" className="button subtle focus-button" data-unavailable={plannerOpen || undefined} aria-label={focusMode ? 'Exit focus mode' : 'Enter focus mode'} aria-pressed={focusMode} title={focusMode ? 'Exit focus mode' : 'Enter focus mode'} disabled={plannerOpen} onClick={() => setFocusMode(!focusMode)}>
           {focusMode ? <Minimize size={16} /> : <Maximize size={16} />}<span>{focusMode ? 'Exit focus' : 'Focus'}</span>
-        </button>}
+        </button>
         <Dropdown label="Export screenplay" align="right" className="export-menu" items={[
           { label: 'Fountain (.fountain)', icon: <FileText size={15} />, action: () => void handleExport('fountain') },
           { label: 'Final Draft (.fdx)', icon: <FileText size={15} />, action: () => void handleExport('fdx') },
@@ -611,12 +621,12 @@ function Writer({ project, workspace, changeWorkspace, saveState, persist, notic
         </Dropdown>
       </div>
     </header>
-    <div hidden={plannerOpen} className={`workspace ${!navVisible || focusMode ? 'hide-nav' : ''} ${!inspectorVisible || focusMode ? 'hide-inspector' : ''}`}>
-      {navVisible && !focusMode && <aside className="navigator" aria-label="Scene navigator">
-        <div className="panel-heading"><div><List size={17} /><h2>Scenes</h2><span className="scene-count">{scenes.length}</span></div><IconButton label="Add scene" onClick={addScene}><Plus size={18} /></IconButton></div>
+    <div hidden={plannerOpen} className={`workspace ${navVisible ? '' : 'hide-nav'} ${inspectorVisible ? '' : 'hide-inspector'}`}>
+      {navVisible && <aside className="navigator" aria-label="Scene navigator">
+        <div className="panel-heading"><div><span className="icon-tile"><List size={16} aria-hidden="true" /></span><h2>Scenes</h2><span className="scene-count">{scenes.length}</span></div><IconButton label="Add scene" onClick={addScene}><Plus size={18} /></IconButton></div>
         <label className="scene-search"><Search size={15} /><input type="search" aria-label="Search scenes" placeholder="Search scenes…" value={sceneFilter} onChange={(event) => setSceneFilter(event.target.value)} /></label>
         <div className="scene-list">
-          {visibleScenes.map((scene) => <button type="button" key={scene.id ?? scene.index} className={`scene-link ${scene.index === activeScene?.index ? 'selected' : ''}`} aria-current={scene.index === activeScene?.index ? 'location' : undefined} onClick={() => { jumpTo(scene.index); if (window.innerWidth <= 760) setNavVisible(false) }}>
+          {visibleScenes.map((scene) => <button type="button" key={scene.id ?? scene.index} className={`scene-link ${scene.index === activeScene?.index ? 'selected' : ''}`} aria-current={scene.index === activeScene?.index ? 'location' : undefined} onClick={() => { jumpTo(scene.index); if (compactWriter) setOverlayPanel(null) }}>
             <span className="scene-index">{twoDigits(scene.number)}</span>
             <span className="scene-link-text"><strong>{scene.title}</strong><small>{[scene.prefix?.replace(/\.$/u, ''), scene.time].filter(Boolean).join(' · ') || 'Scene heading'}</small></span>
           </button>)}
@@ -630,15 +640,19 @@ function Writer({ project, workspace, changeWorkspace, saveState, persist, notic
           <button type="button" className="button subtle" onClick={printScreenplay}><Printer size={16} />Print / Save as PDF</button>
         </div> : <div className="toolbar" aria-label="Writing toolbar">
           <div className="toolbar-group">
-            <IconButton label="Toggle scene navigator" pressed={!focusMode && navVisible} onClick={() => togglePanel('navigator')}><PanelLeft size={17} /></IconButton>
+            <IconButton label="Toggle scene navigator" pressed={navVisible} onClick={() => togglePanel('navigator')}><PanelLeft size={17} /></IconButton>
             <span className="toolbar-divider" />
             <IconButton label="Undo" disabled={!editor?.can().undo()} onClick={() => editor?.chain().focus().undo().run()}><Undo2 size={17} /></IconButton>
             <IconButton label="Redo" disabled={!editor?.can().redo()} onClick={() => editor?.chain().focus().redo().run()}><Redo2 size={17} /></IconButton>
             <span className="toolbar-divider" />
-            <Dropdown label="Screenplay element" className="element-menu" toolbar items={elements.map((element) => ({
-              label: element.label, hint: element.shortcut ? `Ctrl+${element.shortcut}` : undefined, selected: kind === element.kind,
-              action: () => { if (editor) setKind(editor, element.kind) },
-            }))}><AlignLeft size={16} /><span>{activeElement.label}</span></Dropdown>
+            <Dropdown label="Screenplay element" className="element-menu" toolbar items={elements.map((element) => {
+              const ElementIcon = elementIcons[element.kind]
+              return {
+                label: element.label, icon: <ElementIcon size={16} aria-hidden="true" />,
+                hint: element.shortcut ? `Ctrl+${element.shortcut}` : undefined, selected: kind === element.kind,
+                action: () => { if (editor) setKind(editor, element.kind) },
+              }
+            })}><ActiveElementIcon size={16} aria-hidden="true" /><span>{activeElement.label}</span></Dropdown>
           </div>
           <div className="toolbar-group toolbar-right">
             <button ref={dictationTrigger} type="button" className="icon-button dictation-trigger" aria-label="Dictation controls" aria-expanded={dictationOpen} aria-controls={dictationOpen ? 'dictation-panel' : undefined} title="Dictation controls (F8)" onClick={() => dictationOpen ? closeDictation() : setDictationOpen(true)}>
@@ -646,7 +660,7 @@ function Writer({ project, workspace, changeWorkspace, saveState, persist, notic
             </button>
             <IconButton label="Find in screenplay" pressed={findOpen} onClick={() => findOpen ? closeFinder() : openFinder()}><Search size={17} /></IconButton>
             <span className="toolbar-divider" />
-            <IconButton label="Toggle inspector" pressed={!focusMode && inspectorVisible} onClick={() => togglePanel('inspector')}><PanelRight size={17} /></IconButton>
+            <IconButton label="Toggle inspector" pressed={inspectorVisible} onClick={() => togglePanel('inspector')}><PanelRight size={17} /></IconButton>
           </div>
         </div>}
         <Sprint open={sprintOpen} wordCount={wordCount} close={() => setSprintOpen(false)} />
@@ -676,10 +690,13 @@ function Writer({ project, workspace, changeWorkspace, saveState, persist, notic
           <ScreenplayPages project={project} pages={pages} visible={preview} zoom={zoom} />
         </section>
       </main>
-      {inspectorVisible && !focusMode && <aside className="inspector" aria-label="Screenplay inspector">
-        <div className="panel-heading"><div><Crosshair size={17} /><h2>Inspector</h2></div><IconButton label="Hide inspector" onClick={() => setInspectorVisible(false)}><PanelRight size={16} /></IconButton></div>
+      {inspectorVisible && <aside className="inspector" aria-label="Screenplay inspector">
+        <div className="panel-heading"><div><span className="icon-tile"><Crosshair size={16} aria-hidden="true" /></span><h2>Inspector</h2></div><IconButton label="Hide inspector" onClick={() => togglePanel('inspector')}><PanelRight size={16} /></IconButton></div>
         <div className="inspector-tabs" aria-label="Inspector views">
-          {(['Scene', 'Characters', 'Notes'] as const).map((item) => <button type="button" key={item} aria-pressed={tab === item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item}</button>)}
+          {(Object.keys(inspectorTabs) as InspectorTab[]).map((item) => {
+            const TabIcon = inspectorTabs[item]
+            return <button type="button" key={item} aria-pressed={tab === item} onClick={() => setTab(item)}><TabIcon size={14} aria-hidden="true" />{item}</button>
+          })}
         </div>
         <div className="inspector-body">
           {tab === 'Scene' && (activeScene ? <>
@@ -703,25 +720,22 @@ function Writer({ project, workspace, changeWorkspace, saveState, persist, notic
         </div>
       </aside>}
     </div>
-    <main id="production-workspace" className="production-workspace" hidden={!plannerOpen} aria-labelledby="production-title">
-      <div className="production-content">
-        <h1 id="production-title" ref={plannerHeading} tabIndex={-1}>Production planner</h1>
-        <ProductionTools production={studio.production} scenes={productionScenes} title={project.title}
-          tab={productionTab} onTabChange={setProductionTab} chooseStory={() => setModal('library')} newStory={openNew}
-          printReport={(selection) => {
-            void printReport({ ...selection, projectTitle: project.title, paper: studio.layout.paper, production: studio.production, scenes: productionScenes })
-              .catch((error) => setNotice({ text: `Could not print this report. ${errorMessage(error)}`, error: true }))
-          }}
-          update={(change) => updateProject((current) => {
-            const currentStudio = getStudio(current)
-            return { ...current, studio: { ...currentStudio, production: change(currentStudio.production) } }
-          })}
-          exportSheet={(name, contents) => { void download(name, 'txt', contents) }} />
-      </div>
+    <main id="production-workspace" ref={plannerWorkspace} className="production-workspace" hidden={!plannerOpen} aria-labelledby="production-title">
+      <ProductionTools production={studio.production} scenes={productionScenes} title={project.title} headingRef={plannerHeading}
+        tab={productionTab} onTabChange={setProductionTab} chooseStory={() => setModal('library')} newStory={openNew}
+        printReport={(selection) => {
+          void printReport({ ...selection, projectTitle: project.title, paper: studio.layout.paper, production: studio.production, scenes: productionScenes })
+            .catch((error) => setNotice({ text: `Could not print this report. ${errorMessage(error)}`, error: true }))
+        }}
+        update={(change) => updateProject((current) => {
+          const currentStudio = getStudio(current)
+          return { ...current, studio: { ...currentStudio, production: change(currentStudio.production) } }
+        })}
+        exportSheet={(name, contents) => { void download(name, 'txt', contents) }} />
     </main>
     {report && <ProductionReportPage report={report} reportRef={reportRef} />}
-    <footer className={`statusbar ${plannerOpen ? 'production-statusbar' : ''}`}>
-      <div className={`save-status ${saveState}`} role="status">{saveState === 'saved' ? <Check size={14} /> : saveState === 'error' ? <CircleAlert size={14} /> : <span className="saving-dot" />}{saveState === 'saved' ? 'Saved locally' : saveState === 'error' ? 'Save failed' : 'Saving locally…'}</div>
+    <footer className="statusbar">
+      <div className={`save-status ${saveState}`} role="status">{saveState === 'saved' ? <Check size={14} /> : saveState === 'error' ? <CircleAlert size={14} /> : <span className="saving-dot" />}<span className="save-status-text">{saveState === 'saved' ? 'Saved locally' : saveState === 'error' ? 'Save failed' : 'Saving locally…'}</span></div>
       {!plannerOpen && <div className="script-status"><span>{scenes.length} {scenes.length === 1 ? 'scene' : 'scenes'}</span><span className="status-separator" /><span>{wordCount.toLocaleString()} {wordCount === 1 ? 'word' : 'words'}</span></div>}
       <div className="status-actions">
         {!plannerOpen && <>
@@ -733,9 +747,11 @@ function Writer({ project, workspace, changeWorkspace, saveState, persist, notic
             setPreview(!preview)
           }}><BookOpen size={14} /><span>{pages.length} {pages.length === 1 ? 'page' : 'pages'}</span></button>
           <span className="status-separator" />
-          <IconButton label="Zoom out" disabled={zoom === 50} onClick={() => changeZoom(-10)}><Minus size={15} /></IconButton>
-          <button className="zoom-label" type="button" title="Reset zoom to 100%" onClick={() => changeWorkspace((previous) => ({ ...previous, zoom: 100 }))}>{zoom}%</button>
-          <IconButton label="Zoom in" disabled={zoom === 200} onClick={() => changeZoom(10)}><Plus size={15} /></IconButton>
+          <div className="zoom-controls" role="group" aria-label="Zoom controls">
+            <IconButton label="Zoom out" disabled={zoom === 50} onClick={() => changeZoom(-10)}><Minus size={15} /></IconButton>
+            <button className="zoom-label" type="button" title="Reset zoom to 100%" onClick={() => changeWorkspace((previous) => ({ ...previous, zoom: 100 }))}>{zoom}%</button>
+            <IconButton label="Zoom in" disabled={zoom === 200} onClick={() => changeZoom(10)}><Plus size={15} /></IconButton>
+          </div>
           <span className="status-separator" />
         </>}
         <IconButton label={dark ? 'Use light theme' : 'Use dark theme'} onClick={toggleTheme}>{dark ? <Sun size={16} /> : <Moon size={15} />}</IconButton>
@@ -765,7 +781,7 @@ function Writer({ project, workspace, changeWorkspace, saveState, persist, notic
       <div className="library-actions"><button type="button" className="button primary" onClick={openNew}><Plus size={17} />New screenplay</button><button type="button" className="button bordered" onClick={() => void importProject()}><FolderOpen size={17} />Open file</button></div>
       <div className="project-list">
         {[...workspace.projects].sort((a, b) => b.updatedAt - a.updatedAt).map((item) => <div className="project-row" key={item.id}>
-          <button type="button" className="project-open" onClick={() => openProject(item.id)}><span className="library-project-icon"><FileText size={21} /></span><span><strong>{item.title}</strong><small>{item.template}</small></span>{item.id === project.id && <Check className="open-project" aria-label="Current project" size={17} />}</button>
+          <button type="button" className="project-open" onClick={() => openProject(item.id)}><span className="icon-tile"><FileText size={18} aria-hidden="true" /></span><span><strong>{item.title}</strong><small>{item.template}</small></span>{item.id === project.id && <Check className="open-project" aria-label="Current project" size={17} />}</button>
           <IconButton label={`Delete ${item.title}`} onClick={() => { setDeleteId(item.id); setModal('delete') }}><Trash2 size={16} /></IconButton>
         </div>)}
       </div>

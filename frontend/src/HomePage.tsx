@@ -1,4 +1,4 @@
-import { ArrowRight, FileText, FolderOpen, Moon, Plus, Sun } from 'lucide-react'
+import { ArrowRight, FilePlus2, FileText, FolderOpen, History, Library, Moon, Sun } from 'lucide-react'
 import homeWriter from './assets/home-writer.webp'
 import type { Project } from './screenplay'
 
@@ -37,22 +37,22 @@ export function HomePage({ projects, dark, openProject, resume, newScreenplay, o
           <h1 id="home-title" tabIndex={-1}>Every film<br /> begins with<br /> a word.</h1>
           <p className="home-description">Write, revise, and plan your film.<br className="home-description-break" /> Your stories stay on this device.</p>
           <div className="home-hero-actions">
-            <button type="button" className="button home-primary" onClick={newScreenplay}><Plus size={17} aria-hidden="true" />New screenplay</button>
+            <button type="button" className="button home-primary" onClick={newScreenplay}><FilePlus2 size={17} aria-hidden="true" />New screenplay</button>
             <button type="button" className="button home-secondary" onClick={openFile}><FolderOpen size={17} aria-hidden="true" />Open local file</button>
           </div>
         </div>
       </section>
       <section className="home-projects" aria-labelledby="home-projects-title">
         <div className="home-projects-header">
-          <h2 id="home-projects-title">Recent projects</h2>
-          <button type="button" className="button subtle" onClick={openLibrary}>Project library <ArrowRight size={15} aria-hidden="true" /></button>
+          <h2 id="home-projects-title"><span className="icon-tile"><History size={17} aria-hidden="true" /></span>Recent projects</h2>
+          <button type="button" className="button bordered" onClick={openLibrary}><Library size={16} aria-hidden="true" />Project library</button>
         </div>
         <ul className="home-project-list">
           {recent.map((project) => {
             const date = new Date(project.updatedAt)
             return <li key={project.id}>
               <button type="button" className="home-project" onClick={() => openProject(project.id)}>
-                <span className="home-project-icon"><FileText size={20} aria-hidden="true" /></span>
+                <span className="icon-tile"><FileText size={18} aria-hidden="true" /></span>
                 <span className="home-project-details"><strong>{project.title}</strong><small>{project.template}</small></span>
                 {!Number.isNaN(date.getTime()) && <time dateTime={date.toISOString()}>{dateFormat.format(date)}</time>}
                 <ArrowRight className="home-project-arrow" size={17} aria-hidden="true" />
