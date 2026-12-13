@@ -49,6 +49,7 @@ export function fromFdx(source: string, filename: string) {
   const paragraphs = content.querySelectorAll('Paragraph')
   const blocks: Block[] = []
   for (const paragraph of paragraphs) {
+    if (paragraph.closest('ScriptNote')) continue
     if (paragraph.getAttribute('StartsNewPage')?.toLowerCase() === 'yes') blocks.push({ kind: 'pageBreak', text: '' })
     const text = paragraphText(paragraph)
     if (text.trim()) blocks.push({ kind: blockKinds.get((paragraph.getAttribute('Type') ?? '').toLowerCase()) ?? 'action', text })

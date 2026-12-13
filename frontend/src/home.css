@@ -1,5 +1,9 @@
-.app.home-view { display: block; height: 100dvh; min-height: 0; overflow: auto; }
-.app.home-view > :is(.app-header, .workspace, .production-workspace, .statusbar, .production-report) { display: none; }
+@media screen {
+  .app.home-view { display: block; height: 100dvh; min-height: 0; overflow: auto; }
+  .app.home-view > :is(.app-header, .workspace, .production-workspace, .statusbar, .production-report) { display: none; }
+}
+
+@media print { .homepage { display: none; } }
 
 .homepage { --home-gutter: clamp(18px, 4.5vw, 72px); }
 .home-width { width: calc(100% - var(--home-gutter) - var(--home-gutter)); max-width: 1240px; margin-inline: auto; }

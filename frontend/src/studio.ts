@@ -95,8 +95,13 @@ export function compareDraft(draft: Draft, current: Block[]) {
   return changes
 }
 
+export const maxBudgetAmount = 1_000_000_000
+const maxBudgetCents = maxBudgetAmount * 100
+
 export function moneyFromInput(value: string) {
-  return Math.round(Number(value) * 100)
+  const amount = Number(value)
+  if (!value.trim() || !Number.isFinite(amount) || amount < 0 || amount > maxBudgetAmount) return null
+  return Math.round(amount * 100)
 }
 
 export function formatMoney(value: number, currency: Currency) {
@@ -190,5 +195,5 @@ export function isStudio(value: unknown, validBlock: (entry: unknown) => boolean
     && list(production.shots, (shot) => fields(shot, ['id', 'sceneId', 'number', 'framing', 'description']))
     && list(production.days, (day) => object(day) && fields(day, ['id', 'date', 'title', 'callTime', 'location', 'contact', 'notes']) && list(day.sceneIds, string))
     && list(production.budget, (item) => object(item) && fields(item, ['id', 'category', 'description'])
-      && range(item.planned, 0, 100_000_000_000) && range(item.actual, 0, 100_000_000_000))
+      && range(item.planned, 0, maxBudgetCents) && range(item.actual, 0, maxBudgetCents))
 }

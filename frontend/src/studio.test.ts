@@ -42,6 +42,15 @@ describe('script pagination', () => {
 })
 
 describe('local production project', () => {
+  it('converts valid amounts to cents and rejects values that would corrupt the budget', () => {
+    expect(moneyFromInput('0')).toBe(0)
+    expect(moneyFromInput('75.10')).toBe(7510)
+    expect(moneyFromInput('1000000000')).toBe(100_000_000_000)
+    for (const value of ['', ' ', 'NaN', 'Infinity', '-0.001', '1000000000.001']) {
+      expect(moneyFromInput(value)).toBeNull()
+    }
+  })
+
   it('keeps a planned story’s roster separate from an existing screenplay and reads older projects', () => {
     const drafted = makeProject('Railway', 'Feature film', [{ kind: 'scene', text: 'INT. STATION - NIGHT' }])
     const planned = makeProject('The next film')
@@ -69,7 +78,7 @@ describe('local production project', () => {
     const studio = getStudio(project)
     const production = { ...studio.production, days: [day], cast: { MEERA: 'A. Actor' }, locations: { STATION: 'Platform 7' },
       shots: [{ id: 'shot', sceneId: 'station', number: '1A', framing: 'Wide', description: 'Empty platform' }],
-      budget: [{ id: 'permit', category: 'Locations', description: 'Permit', planned: 10025, actual: moneyFromInput('75.10') }] }
+      budget: [{ id: 'permit', category: 'Locations', description: 'Permit', planned: 10025, actual: 7510 }] }
     const blocks = [{ ...project.blocks[0], text: 'EXT. STATION - DAWN' }]
     expect(compareDraft(draft, blocks).map(({ type }) => type)).toEqual(['Edited'])
     const restored = restoreDraft({ ...project, blocks, studio: { ...studio, drafts: [draft], production } }, draft)

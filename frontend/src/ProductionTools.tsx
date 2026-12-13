@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { Printer } from 'lucide-react'
 import { filmCrafts, type CraftAssignment, type CraftId } from './crafts'
 import type { ReportSelection } from './ProductionReport'
-import { budgetTotals, callSheet, castAndLocations, currencies, formatMoney, moneyFromInput, type BudgetItem, type Currency, type Production, type ProductionScene, type ShootDay, type Shot } from './studio'
+import { budgetTotals, callSheet, castAndLocations, currencies, formatMoney, maxBudgetAmount, moneyFromInput, type BudgetItem, type Currency, type Production, type ProductionScene, type ShootDay, type Shot } from './studio'
 
 type ChangeProduction = (change: (production: Production) => Production) => void
 type Lists = { production: Production; update: ChangeProduction; scenes: ProductionScene[] }
@@ -244,9 +244,11 @@ function Budget({ production, update }: Pick<Lists, 'production' | 'update'>) {
   const money = (value: number) => formatMoney(value, production.currency)
   function submit(event: FormEvent) {
     event.preventDefault()
-    if (!item.category.trim() || !item.description.trim()) return
+    const planned = moneyFromInput(item.planned)
+    const actual = moneyFromInput(item.actual)
+    if (!item.category.trim() || !item.description.trim() || planned === null || actual === null) return
     const next: BudgetItem = { ...item, id: item.id || crypto.randomUUID(), category: item.category.trim(), description: item.description.trim(),
-      planned: moneyFromInput(item.planned), actual: moneyFromInput(item.actual) }
+      planned, actual }
     update((current) => ({ ...current, budget: upsert(current.budget, next) }))
     setItem(blankItem)
   }
@@ -261,8 +263,8 @@ function Budget({ production, update }: Pick<Lists, 'production' | 'update'>) {
     <form className="studio-grid" onSubmit={submit}>
       <label>Category<input required value={item.category} onChange={(event) => setItem({ ...item, category: event.currentTarget.value })} placeholder="Locations" /></label>
       <label>Expense description<input required value={item.description} onChange={(event) => setItem({ ...item, description: event.currentTarget.value })} /></label>
-      <label>Planned amount<input required type="number" min="0" max="1000000000" step="0.01" value={item.planned} onChange={(event) => setItem({ ...item, planned: event.currentTarget.value })} /></label>
-      <label>Actual amount<input required type="number" min="0" max="1000000000" step="0.01" value={item.actual} onChange={(event) => setItem({ ...item, actual: event.currentTarget.value })} /></label>
+      <label>Planned amount<input required type="number" min={0} max={maxBudgetAmount} step="0.01" value={item.planned} onChange={(event) => setItem({ ...item, planned: event.currentTarget.value })} /></label>
+      <label>Actual amount<input required type="number" min={0} max={maxBudgetAmount} step="0.01" value={item.actual} onChange={(event) => setItem({ ...item, actual: event.currentTarget.value })} /></label>
       <div className="studio-inline studio-full">
         <button type="submit" className="button primary">{item.id ? 'Save expense' : 'Add expense'}</button>
         {item.id && <button type="button" className="button bordered" onClick={() => setItem(blankItem)}>Cancel edit</button>}
