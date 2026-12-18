@@ -56,6 +56,16 @@ describe('screenplay editor', () => {
     expect(lock.anchor).toEqual({ blockId: 'action', offset: 17 })
     expect(readBlocks(editor)[0].text.slice(lock.anchor.offset)).toBe('Second page.')
   })
+
+  it('clamps an imported lock offset to the original block before mapping it', () => {
+    const editor = createEditor([
+      { kind: 'action', text: 'First', id: 'first' }, { kind: 'action', text: 'Second', id: 'second' },
+    ], (doc) => TextSelection.create(doc, 1))
+    const tr = editor.state.tr.insertText('New ', 1)
+    editor.view.dispatch(tr)
+    const [lock] = remapPageLocks([{ page: 2, anchor: { blockId: 'first', offset: 500 } }], tr, [], editor)
+    expect(lock.anchor).toEqual({ blockId: 'first', offset: 9 })
+  })
 })
 
 describe('on-device dictation', () => {

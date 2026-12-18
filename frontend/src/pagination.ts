@@ -6,6 +6,8 @@ const inch = 96
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 const uppercase: ElementKind[] = ['scene', 'character', 'transition', 'shot']
 const speech = ['dialogue', 'parenthetical']
+const continuesSpeech = (kind: ElementKind, previous?: ElementKind) => speech.includes(kind)
+  && (previous === 'character' || (previous !== undefined && speech.includes(previous)))
 
 export type Measure = (text: string, kind: ElementKind) => number
 export type PageLine = { text: string; kind: ElementKind; blockId: string; left: number; width: number }
@@ -43,7 +45,8 @@ function wrap(text: string, base: number, width: number, kind: ElementKind, meas
         else high = middle - 1
       }
       let end = low
-      if (end < indices.length - 1) {
+      const next = paragraph.slice(indices[end], indices[end + 1])
+      if (end < indices.length - 1 && !/\s/u.test(next)) {
         for (let split = end; split > cursor + 1; split -= 1) {
           if (/\s/u.test(paragraph.slice(indices[split - 1], indices[split]))) {
             end = split
@@ -94,7 +97,7 @@ export function paginate(blocks: Block[], settings: PageSettings, measure: Measu
     if (start === end) return
     const style = elementWidth(block.kind, bodyWidth)
     const rows = wrap(block.text.slice(start, end), start, style.width, block.kind, measure)
-    const sameSpeech = speech.includes(block.kind) && (lastKind === 'character' || speech.some((kind) => kind === lastKind))
+    const sameSpeech = continuesSpeech(block.kind, lastKind)
     const required = rows.length + dependentLines
     if (current.lines.length && start === 0 && !sameSpeech) {
       const needed = dependentLines ? Math.min(required, capacity - 1) : 1
@@ -130,9 +133,14 @@ export function paginate(blocks: Block[], settings: PageSettings, measure: Measu
     } else if (block.text.trim()) {
       let dependentLines = 0
       if (block.kind === 'scene' || block.kind === 'character' || block.kind === 'parenthetical') {
-        for (let cursor = index + 1; blocks[cursor]?.text.trim(); cursor += 1) {
-          dependentLines += 1
-          if (blocks[cursor].kind !== 'character' && blocks[cursor].kind !== 'parenthetical') break
+        let previousKind: ElementKind = block.kind
+        for (let cursor = index + 1; cursor < blocks.length; cursor += 1) {
+          const next = blocks[cursor]
+          if (next.kind === 'pageBreak') break
+          if (!next.text.trim()) continue
+          dependentLines += continuesSpeech(next.kind, previousKind) ? 1 : 2
+          previousKind = next.kind
+          if (next.kind !== 'character' && next.kind !== 'parenthetical') break
         }
       }
       put(block, id, start, block.text.length, dependentLines)

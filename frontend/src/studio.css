@@ -61,7 +61,7 @@
 .print-title-main { position: absolute; top: 38%; left: var(--page-left); right: var(--page-right); text-align: center; overflow-wrap: anywhere; }
 .print-title-main h2 { font-size: inherit; text-transform: uppercase; text-decoration: underline; margin-bottom: var(--page-leading); }
 .print-title-details { position: absolute; bottom: var(--page-bottom); left: var(--page-left); right: var(--page-right); overflow-wrap: anywhere; }
-.print-title-details p { white-space: pre-wrap; }
+.print-title p { white-space: pre-wrap; }
 
 @media (max-width: 500px) {
   .studio-grid { grid-template-columns: minmax(0, 1fr); }

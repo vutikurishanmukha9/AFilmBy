@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { compareDraft, getStudio, makeDraft, revisionColors, setTitleField, titleField, titlePageFields,
   type Draft, type PageLock, type PageSettings, type Revision, type Studio,
 } from './studio'
-import type { Project } from './screenplay'
+import { untitledScreenplay, type Project } from './screenplay'
 
 const tabs = ['Title page', 'Layout', 'Draft history', 'Revisions'] as const
 type Update = (change: (project: Project) => Project) => void
@@ -12,6 +12,7 @@ export function WritingTools({ project, onUpdate, onRestore, onPreview, onLock }
   onPreview: () => void; onLock: () => PageLock[];
 }) {
   const [tab, setTab] = useState<(typeof tabs)[number]>('Title page')
+  const [draftTitle, setDraftTitle] = useState(project.title)
   const studio = getStudio(project)
   const updateStudio = (edit: (current: Studio) => Studio) => onUpdate((current) => ({ ...current, studio: edit(getStudio(current)) }))
   const updateLayout = (edit: Partial<PageSettings>) => updateStudio((current) => ({ ...current, layout: { ...current.layout, ...edit } }))
@@ -21,12 +22,13 @@ export function WritingTools({ project, onUpdate, onRestore, onPreview, onLock }
       {tabs.map((item) => <button type="button" key={item} aria-pressed={tab === item} onClick={() => setTab(item)}>{item}</button>)}
     </div>
     {tab === 'Title page' && <div className="studio-grid">
-      <label>Screenplay title<input value={project.title} onChange={(event) => {
+      <label>Screenplay title<input value={draftTitle} maxLength={160} onChange={(event) => {
         const title = event.currentTarget.value
-        onUpdate((current) => ({ ...current, title }))
-      }} onBlur={() => { if (!project.title.trim()) onUpdate((current) => ({ ...current, title: 'Untitled Screenplay' })) }} /></label>
+        setDraftTitle(title)
+        onUpdate((current) => ({ ...current, title: title.trim() || untitledScreenplay }))
+      }} onBlur={() => setDraftTitle(project.title)} /></label>
       {titlePageFields.map((field) => <label key={field}>{field}
-        <input value={titleField(project.titlePage, field)} onChange={(event) => {
+        <textarea rows={2} value={titleField(project.titlePage, field)} onChange={(event) => {
           const value = event.currentTarget.value
           onUpdate((current) => ({ ...current, titlePage: setTitleField(current.titlePage, field, value) }))
         }} />

@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useEffectEvent, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { useEditor, EditorContent } from '@tiptap/react'
 import { History } from '@tiptap/extension-history'
 import type { Editor } from '@tiptap/core'
 import { NodeSelection } from '@tiptap/pm/state'
-import { confirm } from '@tauri-apps/plugin-dialog'
+import { message } from '@tauri-apps/plugin-dialog'
 import {
   AlignLeft, ArrowDown, ArrowDownToLine, ArrowRight, ArrowUp, AudioLines, BookOpen, Check, ChevronDown, CircleAlert, Clapperboard,
   Copy, Crosshair, FileDown, FilePlus2, FileText, FolderOpen, House, Info, Keyboard, List, Maximize, MessageSquare, Mic, Minimize,
@@ -81,6 +81,7 @@ function Dropdown({ label, children, items, align = 'left', className = '', tool
     ref={root}
     onKeyDown={(event) => {
       if (event.key === 'Escape' && expanded) {
+        event.preventDefault()
         event.stopPropagation()
         setExpanded(false)
         trigger.current?.focus()
@@ -105,6 +106,12 @@ function Dropdown({ label, children, items, align = 'left', className = '', tool
 
 function Modal({ title, children, onClose, className = '' }: { title: string; children: ReactNode; onClose: () => void; className?: string }) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const startedOnBackdrop = useRef(false)
+  function isBackdrop(event: MouseEvent<HTMLDialogElement>) {
+    if (event.target !== event.currentTarget) return false
+    const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect()
+    return event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom
+  }
   useEffect(() => {
     const element = dialog.current
     if (element && !element.open) element.showModal()
@@ -112,10 +119,11 @@ function Modal({ title, children, onClose, className = '' }: { title: string; ch
   }, [])
   return <dialog ref={dialog} className={`modal ${className}`} aria-label={title}
     onCancel={(event) => { event.preventDefault(); onClose() }}
+    onPointerDown={(event) => { startedOnBackdrop.current = event.button === 0 && isBackdrop(event) }}
     onClick={(event) => {
-      if (event.target !== event.currentTarget) return
-      const bounds = event.currentTarget.getBoundingClientRect()
-      if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) onClose()
+      const dismiss = startedOnBackdrop.current && isBackdrop(event)
+      startedOnBackdrop.current = false
+      if (dismiss) onClose()
     }}>
     <div className="modal-heading"><h2>{title}</h2><IconButton label="Close dialog" onClick={onClose}><X size={18} /></IconButton></div>
     {children}
@@ -130,6 +138,8 @@ export function App() {
   const [homeOpen, setHomeOpen] = useState(true)
   const [plannerOpen, setPlannerOpen] = useState(false)
   const [productionTab, setProductionTab] = useState<ProductionTab>('Shot list')
+  const [modal, setModal] = useState<ModalName | null>(null)
+  const [closeWithoutSaving, setCloseWithoutSaving] = useState<(() => Promise<void>) | null>(null)
   const latest = useRef<Workspace | null>(null)
   const saved = useRef<Workspace | null>(null)
   const firstEdit = useRef(0)
@@ -215,14 +225,15 @@ export function App() {
         closing = true
         try {
           await persist()
-          const canClose = latest.current === saved.current || await confirm(
-            'The latest changes could not be saved locally. Close and discard those changes?',
-            { title: 'Unsaved changes', kind: 'warning' },
-          )
-          if (!canClose) event.preventDefault()
-        } catch (error) {
+          if (latest.current === saved.current) return
+          const discard = 'Discard changes'
+          const choice = await message('The latest changes could not be saved locally. Close and discard them?', {
+            title: 'Unsaved changes', kind: 'warning', buttons: { ok: discard, cancel: 'Keep editing' },
+          })
+          if (choice !== discard) event.preventDefault()
+        } catch {
           event.preventDefault()
-          setNotice({ text: `Could not close with unsaved changes. ${errorMessage(error)}`, error: true })
+          setCloseWithoutSaving(() => () => current.destroy())
         } finally {
           closing = false
         }
@@ -253,12 +264,17 @@ export function App() {
     setPlannerOpen={setPlannerOpen}
     productionTab={productionTab}
     setProductionTab={setProductionTab}
+    modal={modal}
+    setModal={setModal}
+    closeWithoutSaving={closeWithoutSaving}
+    dismissClosePrompt={() => setCloseWithoutSaving(null)}
     key={workspace.activeId}
   />
 }
 
 function Writer({ project, workspace, changeWorkspace, saveState, persist, notice, setNotice,
-  homeOpen, setHomeOpen, plannerOpen, setPlannerOpen, productionTab, setProductionTab }: {
+  homeOpen, setHomeOpen, plannerOpen, setPlannerOpen, productionTab, setProductionTab, modal, setModal,
+  closeWithoutSaving, dismissClosePrompt }: {
   project: Project
   workspace: Workspace
   changeWorkspace: (update: (previous: Workspace) => Workspace) => void
@@ -272,10 +288,13 @@ function Writer({ project, workspace, changeWorkspace, saveState, persist, notic
   setPlannerOpen: (open: boolean) => void
   productionTab: ProductionTab
   setProductionTab: (tab: ProductionTab) => void
+  modal: ModalName | null
+  setModal: (modal: ModalName | null) => void
+  closeWithoutSaving: (() => Promise<void>) | null
+  dismissClosePrompt: () => void
 }) {
   const [position, setPosition] = useState(0)
   const [kind, setCurrentKind] = useState<ElementKind>('scene')
-  const [modal, setModal] = useState<ModalName | null>(null)
   const [draftTitle, setDraftTitle] = useState('')
   const [template, setTemplate] = useState<Template>('Feature film')
   const [deleteId, setDeleteId] = useState<string | null>(null)
@@ -416,13 +435,17 @@ function Writer({ project, workspace, changeWorkspace, saveState, persist, notic
   function changeNote(update: Partial<SceneNote>) {
     const id = activeScene?.id
     if (!id) return
-    updateProject((current) => ({ ...current, sceneNotes: { ...current.sceneNotes, [id]: { ...activeNote, ...update } } }))
+    updateProject((current) => {
+      const note = Object.hasOwn(current.sceneNotes, id) ? current.sceneNotes[id] : defaultSceneNote
+      return { ...current, sceneNotes: { ...current.sceneNotes, [id]: { ...note, ...update } } }
+    })
   }
 
   function addProject(next: Project) {
     if (homeOpen) setPlannerOpen(false)
     changeWorkspace((previous) => ({ ...previous, activeId: next.id, projects: [next, ...previous.projects] }))
     setHomeOpen(false)
+    setModal(null)
   }
 
   function openProject(id: string) {
@@ -527,8 +550,8 @@ function Writer({ project, workspace, changeWorkspace, saveState, persist, notic
   }
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    if (event.isComposing || event.defaultPrevented) return
-    if (!modal && !homeOpen && !plannerOpen && !preview && event.key === 'F8' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+    if (event.isComposing || event.defaultPrevented || modal || document.querySelector('dialog[open]')) return
+    if (!homeOpen && !plannerOpen && !preview && event.key === 'F8' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
       event.preventDefault()
       if (!event.repeat) {
         setDictationOpen(true)
@@ -536,7 +559,7 @@ function Writer({ project, workspace, changeWorkspace, saveState, persist, notic
       }
       return
     }
-    if (event.key === 'Escape' && !modal && !homeOpen) {
+    if (event.key === 'Escape' && !homeOpen) {
       if (plannerOpen) {
         setPlannerOpen(false)
         plannerButton.current?.focus()
@@ -547,7 +570,7 @@ function Writer({ project, workspace, changeWorkspace, saveState, persist, notic
       else if (compactWriter && overlayPanel) setOverlayPanel(null)
       return
     }
-    if ((!event.ctrlKey && !event.metaKey) || event.altKey || modal) return
+    if ((!event.ctrlKey && !event.metaKey) || event.altKey) return
     const key = event.key.toLowerCase()
     if ((event.shiftKey && key !== 's') || ((homeOpen || plannerOpen) && key === 'f')) return
     const actions: Record<string, () => void> = {
@@ -784,6 +807,16 @@ function Writer({ project, workspace, changeWorkspace, saveState, persist, notic
           <button type="button" className="project-open" onClick={() => openProject(item.id)}><span className="icon-tile"><FileText size={18} aria-hidden="true" /></span><span><strong>{item.title}</strong><small>{item.template}</small></span>{item.id === project.id && <Check className="open-project" aria-label="Current project" size={17} />}</button>
           <IconButton label={`Delete ${item.title}`} onClick={() => { setDeleteId(item.id); setModal('delete') }}><Trash2 size={16} /></IconButton>
         </div>)}
+      </div>
+    </Modal>}
+    {closeWithoutSaving && <Modal title="Unsaved changes" onClose={dismissClosePrompt}>
+      <p className="delete-description">The latest changes could not be saved locally. Close and discard them?</p>
+      <div className="form-actions">
+        <button autoFocus type="button" className="button bordered" onClick={dismissClosePrompt}>Keep editing</button>
+        <button type="button" className="button primary" onClick={() => void closeWithoutSaving().catch((error: unknown) => {
+          dismissClosePrompt()
+          setNotice({ text: `Could not close the window. ${errorMessage(error)}`, error: true })
+        })}>Discard changes</button>
       </div>
     </Modal>}
     {modal === 'delete' && deleteProject && <Modal title="Delete screenplay" onClose={() => setModal('library')}>

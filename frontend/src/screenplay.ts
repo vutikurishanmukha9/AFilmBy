@@ -41,6 +41,7 @@ export type Workspace = {
 export const templates: Template[] = ['Feature film', 'Short film', 'Individual scene', 'TV episode', 'Web series', 'Shooting script']
 export const sceneStatuses: SceneStatus[] = ['Draft', 'In progress', 'Complete']
 export const defaultSceneNote: SceneNote = { text: '', status: 'Draft' }
+export const untitledScreenplay = 'Untitled Screenplay'
 export const scenePrefix = /^(?:(?:INT\.?\/EXT\.?|EXT\.?\/INT\.?|I\/E\.?|INT\.?|EXT\.?|EST\.?))(?=\s|$)/iu
 const shotNote = '[[A FILM BY: shot]]'
 const transitionCue = /^(?:[A-Z][A-Z0-9 .’'()&/-]* TO:|FADE IN:|FADE OUT[.:]?)$/u
@@ -61,8 +62,17 @@ export function identifyBlocks(blocks: Block[]) {
 }
 
 export function normalizeProject(project: Project) {
-  const repaired = repairPageBreakText(project)
-  return { ...repaired, blocks: identifyBlocks(repaired.blocks.length ? repaired.blocks : [{ kind: 'action', text: '' }]) }
+  const { studio } = project
+  return {
+    ...project,
+    title: project.title.trim() ? project.title : untitledScreenplay,
+    blocks: normalizeBlocks(project.blocks),
+    ...(studio && { studio: { ...studio, drafts: studio.drafts.map((draft) => ({ ...draft, blocks: normalizeBlocks(draft.blocks) })) } }),
+  }
+}
+
+export function normalizeBlocks(blocks: Block[]) {
+  return identifyBlocks(blocks.length ? repairPageBreakText(blocks) : [{ kind: 'action', text: '' }])
 }
 
 export function newWorkspace(): Workspace {
@@ -120,16 +130,30 @@ export function parseFountain(source: string) {
   const lines = source.replace(/^\uFEFF/u, '').replace(/\r\n?/gu, '\n').split('\n')
   const titlePage: TitleField[] = []
   const knownFirstField = /^(?:title|credit|authors?|source|draft date|contact|copyright|notes):/iu
+  const continuation = /^(?:\t| {3})/u
   let offset = 0
   if (knownFirstField.test(lines[0] ?? '')) {
-    while (offset < lines.length && lines[offset].trim()) {
+    while (offset < lines.length) {
       const field = /^([^:\s][^:]*):[ \t]*(.*)$/u.exec(lines[offset])
-      const previous = titlePage.at(-1)
-      if (field) titlePage.push({ key: field[1], value: field[2] })
-      else if (previous && /^(?:\t| {3})/u.test(lines[offset])) {
-        previous.value = [previous.value, lines[offset].trim()].filter(Boolean).join('\n')
-      } else break
+      if (!field) break
       offset += 1
+      const value = field[2] ? [field[2]] : []
+      let pendingBlanks = 0
+      while (continuation.test(lines[offset] ?? '')) {
+        const line = lines[offset].trim()
+        offset += 1
+        if (!line) {
+          pendingBlanks += 1
+          continue
+        }
+        while (pendingBlanks > 0) {
+          value.push('')
+          pendingBlanks -= 1
+        }
+        value.push(line)
+      }
+      offset -= pendingBlanks
+      titlePage.push({ key: field[1], value: value.join('\n') })
     }
   }
 
@@ -157,7 +181,7 @@ export function parseFountain(source: string) {
     } else if (/^={3,}$/u.test(line)) {
       kind = 'pageBreak'
       text = ''
-    } else if ((start && !following && scenePrefix.test(line)) || /^\.[^.\s]/u.test(line)) {
+    } else if ((start && scenePrefix.test(line)) || /^\.[^.\s]/u.test(line)) {
       kind = 'scene'
       text = line.replace(/^\./u, '')
     } else if (/^>(?!.*<\s*$)/u.test(line) || (start && !following && transitionCue.test(line))) {
@@ -190,7 +214,10 @@ function fountainLine({ kind, text }: Block, next?: ElementKind) {
 export function toFountain(project: Project) {
   const title = [`Title: ${project.title.replace(/\s+/gu, ' ')}`, ...project.titlePage
     .filter(({ key }) => key.toLowerCase() !== 'title')
-    .map(({ key, value }) => value.includes('\n') ? `${key}:\n   ${value.replace(/\n/gu, '\n   ')}` : `${key}: ${value}`)]
+    .map(({ key, value }) => {
+      const text = value.replace(/\r\n?/gu, '\n').trimEnd()
+      return text.includes('\n') ? `${key}:\n   ${text.replace(/\n/gu, '\n   ')}` : `${key}: ${text}`
+    })]
   const body = formatBlocks(project, fountainLine)
   return `${title.join('\n')}\n\n${body}\n`
 }
@@ -205,7 +232,7 @@ export function toPlainText(project: Project) {
 }
 
 function formatBlocks(project: Project, format: (block: Block, next?: ElementKind) => string) {
-  const blocks = repairPageBreakText(project).blocks.filter(({ text, kind }) => text.trim() || kind === 'pageBreak')
+  const blocks = repairPageBreakText(project.blocks).filter(({ text, kind }) => text.trim() || kind === 'pageBreak')
   return blocks.map((block, index) => {
     const previous = blocks[index - 1]?.kind
     const sameSpeech = isSpeech(block.kind) && (previous === 'character' || isSpeech(previous))
@@ -213,12 +240,12 @@ function formatBlocks(project: Project, format: (block: Block, next?: ElementKin
   }).join('')
 }
 
-export function repairPageBreakText(project: Project): Project {
-  if (!project.blocks.some(({ kind, text }) => kind === 'pageBreak' && text)) return project
-  return { ...project, blocks: project.blocks.flatMap((block): Block[] => {
+function repairPageBreakText(blocks: Block[]) {
+  if (!blocks.some(({ kind, text }) => kind === 'pageBreak' && text)) return blocks
+  return blocks.flatMap((block): Block[] => {
     if (block.kind !== 'pageBreak' || !block.text) return [block]
-    return [{ kind: 'pageBreak', text: '' }, { kind: 'action', text: block.text }]
-  }) }
+    return [{ ...block, text: '' }, { kind: 'action', text: block.text }]
+  })
 }
 
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)

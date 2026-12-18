@@ -2,7 +2,8 @@ import { invoke, isTauri } from '@tauri-apps/api/core'
 import { open, save } from '@tauri-apps/plugin-dialog'
 import { readFile, readTextFile, writeTextFile } from '@tauri-apps/plugin-fs'
 import { fromFdx } from './fdx'
-import { isProject, makeProject, normalizeProject, parseFountain, parseWorkspace, type Project, type Workspace } from './screenplay'
+import { isProject, makeProject, normalizeProject, parseFountain, parseWorkspace, untitledScreenplay, type Project, type Workspace } from './screenplay'
+import { getStudio } from './studio'
 
 const storageKey = 'a-filmby.workspace.v1'
 const backupKey = 'a-filmby.backup.v1'
@@ -60,11 +61,14 @@ export function projectFromFile(name: string, text: string): Project {
     if (!isProject(project)) throw new Error('This A FILM BY project is invalid or uses an unsupported version.')
     return { ...normalizeProject(project), id: crypto.randomUUID(), updatedAt: Date.now() }
   }
-  const filename = name.replace(/\.[^.]+$/u, '') || 'Untitled Screenplay'
+  const filename = name.replace(/\.[^.]+$/u, '').trim() || untitledScreenplay
   if (/\.fdx$/iu.test(name)) return fromFdx(text, filename)
   const parsed = parseFountain(text.replace(/\f/gu, '\n\n===\n\n'))
-  const project = makeProject(parsed.title?.trim() || filename || 'Untitled Screenplay', 'Feature film', parsed.blocks)
-  return { ...project, titlePage: parsed.titlePage }
+  const project = makeProject(parsed.title?.trim() || filename, 'Feature film', parsed.blocks)
+  if (!parsed.titlePage.length) return project
+  project.titlePage = parsed.titlePage.filter(({ key }) => key.toLowerCase() !== 'title')
+  const studio = getStudio(project)
+  return { ...project, studio: { ...studio, layout: { ...studio.layout, titlePage: true } } }
 }
 
 async function openPdf(name: string, bytes: Uint8Array) {
@@ -94,8 +98,15 @@ export async function openDesktopProject() {
   return projectFromFile(basename(path), await readTextFile(path))
 }
 
+export function exportFilename(title: string, extension: string) {
+  const stem = title.replace(/[<>:"/\\|?*\u0000-\u001F]+/gu, '_').replace(/[. ]+$/u, '') || 'Screenplay'
+  // Windows reserves device names even when followed by one or more extensions.
+  const reserved = /^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]) *(?:\.|$)/iu.test(stem)
+  return `${reserved ? '_' : ''}${stem}.${extension}`
+}
+
 export async function exportFile(title: string, extension: string, contents: string) {
-  const filename = (title.replace(/[<>:"/\\|?*\u0000-\u001F]+/gu, '_').replace(/[. ]+$/u, '') || 'Screenplay') + '.' + extension
+  const filename = exportFilename(title, extension)
   if (desktop) {
     const path = await save({ defaultPath: filename, filters: [{ name: extension.toUpperCase(), extensions: [extension] }] })
     if (!path) return null

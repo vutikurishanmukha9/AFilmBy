@@ -46,7 +46,10 @@ export function ScreenplayPages({ project, pages, visible, zoom }: { project: Pr
           {titleField(project.titlePage, 'Source') && <p>{titleField(project.titlePage, 'Source')}</p>}
         </div>
         <div className="print-title-details">
-          {['Draft Date', 'Contact', 'Copyright'].map((field) => titleField(project.titlePage, field) && <p key={field}>{titleField(project.titlePage, field)}</p>)}
+          {['Draft Date', 'Contact', 'Copyright', 'Notes'].map((field) => {
+            const value = titleField(project.titlePage, field)
+            return value && <p key={field}>{value}</p>
+          })}
         </div>
       </article>}
       {pages.map((page) => <article className={`print-page paper-${layout.paper}`} aria-label={`Page ${page.label}`} key={page.label}>

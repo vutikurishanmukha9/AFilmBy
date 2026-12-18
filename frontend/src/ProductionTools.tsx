@@ -134,7 +134,7 @@ function PlannerDialog({ title, onClose, children, onSubmit, submitLabel, destru
     event.preventDefault()
     onSubmit()
   }
-  return <dialog ref={ref} className="planner-dialog" aria-label={title} onKeyDown={(event) => event.stopPropagation()} onCancel={(event) => {
+  return <dialog ref={ref} className="planner-dialog" aria-label={title} onCancel={(event) => {
     event.preventDefault()
     onClose()
   }}>

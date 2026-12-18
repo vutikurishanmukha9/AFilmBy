@@ -215,13 +215,16 @@ export function remapPageLocks(locks: PageLock[], first: Transaction, appended: 
   const mapping = new Mapping()
   mapping.appendMapping(first.mapping)
   for (const transaction of appended) mapping.appendMapping(transaction.mapping)
-  const previous = new Map<string, { pos: number; leaf: boolean }>()
-  first.before.forEach((node, pos) => { if (node.attrs.id) previous.set(node.attrs.id, { pos, leaf: node.isLeaf }) })
+  const previous = new Map<string, { pos: number; leaf: boolean; length: number }>()
+  first.before.forEach((node, pos) => {
+    if (node.attrs.id) previous.set(node.attrs.id, { pos, leaf: node.isLeaf, length: node.content.size })
+  })
   const doc = editor.state.doc
   return locks.map((lock) => {
     const entry = previous.get(lock.anchor.blockId)
     if (!entry) return lock
-    const pos = mapping.map(entry.pos + (entry.leaf ? 0 : 1 + lock.anchor.offset), 1)
+    const offset = Math.max(0, Math.min(lock.anchor.offset, entry.length))
+    const pos = mapping.map(entry.pos + (entry.leaf ? 0 : 1 + offset), 1)
     const at = doc.resolve(Math.min(pos, doc.content.size))
     if (at.parent.isTextblock) return { ...lock, anchor: { blockId: at.parent.attrs.id, offset: at.parentOffset } }
     if (at.nodeAfter) return { ...lock, anchor: { blockId: at.nodeAfter.attrs.id, offset: 0 } }

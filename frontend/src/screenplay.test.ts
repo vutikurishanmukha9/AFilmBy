@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { makeProject, newWorkspace, parseFountain, parseWorkspace, sceneLabel, toFountain, toPlainText } from './screenplay'
+import { exportFilename, projectFromFile } from './storage'
+import { getStudio } from './studio'
 
 describe('Fountain interchange', () => {
   it('round-trips mixed-script dialogue, forced elements, title-page fields and page breaks', () => {
@@ -44,6 +46,28 @@ describe('Fountain interchange', () => {
     expect(sceneLabel('INT.')).toEqual({ prefix: 'INT.', location: '', time: '' })
   })
 
+  it('imports a scene followed immediately by action', () => {
+    const { blocks } = parseFountain('INT. ROOM - DAY\nA bell rings.\n\nRAVI\nIs anyone here?')
+    expect(blocks.map(({ kind }) => kind)).toEqual(['scene', 'action', 'character', 'dialogue'])
+  })
+
+  it('shows an imported title page and keeps the project title authoritative on export', () => {
+    const project = projectFromFile('screenplay.fountain', 'Title: First Frame\nAuthor: A. Writer\n\nINT. ROOM - DAY')
+    expect(getStudio(project).layout.titlePage).toBe(true)
+    expect(project.title).toBe('First Frame')
+    expect(project.titlePage).toEqual([{ key: 'Author', value: 'A. Writer' }])
+    expect(toFountain({ ...project, title: 'New Title' })).toMatch(/^Title: New Title\nAuthor: A\. Writer/u)
+    expect(getStudio(projectFromFile('body.fountain', 'INT. ROOM - DAY')).layout.titlePage).toBe(false)
+  })
+
+  it('round-trips blank lines inside multiline title metadata', () => {
+    const project = makeProject('Blue Hour', 'Feature film', [{ kind: 'scene', text: 'EXT. BEACH - DAWN' }])
+    project.titlePage = [{ key: 'Contact', value: 'First line\n\nSecond line' }, { key: 'Notes', value: 'Keep this on the title page' }]
+    const decoded = projectFromFile('blue-hour.fountain', toFountain(project))
+    expect(decoded.titlePage).toEqual(project.titlePage)
+    expect(decoded.blocks.map(({ kind }) => kind)).toEqual(['scene'])
+  })
+
   it('preserves shots, forced action, standalone cues and punctuation in dialogue', () => {
     const project = makeProject('First Frame', 'Short film', [
       { kind: 'shot', text: 'TRACKING SHOT' },
@@ -84,6 +108,17 @@ describe('Fountain interchange', () => {
       { kind: 'parenthetical', text: '(beat)' },
       { kind: 'dialogue', text: 'I am here.' },
     ])
+  })
+})
+
+describe('export filenames', () => {
+  it.each(['CON', 'nul.txt', 'prn', 'AUX ', 'COM1.script', 'lpt9', 'LPT²'])('escapes the reserved name %s', (title) => {
+    expect(exportFilename(title, 'fdx')).toMatch(/^_/u)
+  })
+
+  it('preserves usable names and removes invalid characters and trailing dots', () => {
+    expect(exportFilename('CONNECTION', 'fdx')).toBe('CONNECTION.fdx')
+    expect(exportFilename('INT: HOUSE. ', 'fountain')).toBe('INT_ HOUSE.fountain')
   })
 })
 

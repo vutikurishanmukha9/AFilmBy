@@ -1,4 +1,4 @@
-import type { Block, Project, SceneNote, TitleField } from './screenplay'
+import { normalizeBlocks, untitledScreenplay, type Block, type Project, type SceneNote, type TitleField } from './screenplay'
 import { filmCrafts, type CraftAssignment } from './crafts'
 
 export type PageSettings = {
@@ -49,7 +49,7 @@ export type Production = {
 }
 export type Studio = { layout: PageSettings; drafts: Draft[]; locks: PageLock[]; revision?: Revision; production: Production }
 
-export const titlePageFields = ['Credit', 'Author', 'Source', 'Draft Date', 'Contact', 'Copyright'] as const
+export const titlePageFields = ['Credit', 'Author', 'Source', 'Draft Date', 'Contact', 'Copyright', 'Notes'] as const
 export const emptyStudio: Studio = {
   layout: defaultPageSettings, drafts: [], locks: [],
   production: { shots: [], days: [], budget: [], currency: 'INR', cast: {}, locations: {} },
@@ -57,7 +57,8 @@ export const emptyStudio: Studio = {
 export const getStudio = (project: Project) => project.studio ?? emptyStudio
 
 export function titleField(fields: TitleField[], key: string) {
-  return fields.find((field) => field.key.toLowerCase() === key.toLowerCase())?.value ?? ''
+  const normalized = key.toLowerCase()
+  return fields.filter((field) => field.key.toLowerCase() === normalized).map(({ value }) => value).filter(Boolean).join('\n')
 }
 
 export function setTitleField(fields: TitleField[], key: string, value: string) {
@@ -75,13 +76,13 @@ export function restoreDraft(project: Project, draft: Draft): Project {
   const studio = getStudio(project)
   const { title, blocks, titlePage, notes, sceneNotes, layout, locks } = draft
   return {
-    ...project, title, blocks, titlePage, notes, sceneNotes,
+    ...project, title: title.trim() ? title : untitledScreenplay, blocks: normalizeBlocks(blocks), titlePage, notes, sceneNotes,
     studio: { ...studio, layout, locks, revision: undefined, drafts: [makeDraft(project, 'Before restore'), ...studio.drafts] },
   }
 }
 
 export function compareDraft(draft: Draft, current: Block[]) {
-  const previous = new Map(draft.blocks.map((block) => [block.id, block]))
+  const previous = new Map(draft.blocks.filter(({ id }) => id).map((block) => [block.id, block]))
   const present = new Set(current.map((block) => block.id))
   const changes: { type: 'Added' | 'Edited' | 'Removed'; before?: Block; after?: Block }[] = []
   for (const block of current) {
@@ -90,7 +91,7 @@ export function compareDraft(draft: Draft, current: Block[]) {
     else if (earlier.kind !== block.kind || earlier.text !== block.text) changes.push({ type: 'Edited', before: earlier, after: block })
   }
   for (const block of draft.blocks) {
-    if (!present.has(block.id)) changes.push({ type: 'Removed', before: block })
+    if (!block.id || !present.has(block.id)) changes.push({ type: 'Removed', before: block })
   }
   return changes
 }
