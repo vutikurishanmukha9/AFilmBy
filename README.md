@@ -4,9 +4,9 @@
 
 A FILM BY is a free, offline-first screenwriting application for filmmakers, screenwriters, and independent storytellers. Write in a keyboard-first editor, find your way through a draft by scene, and keep your screenplay and notes on your own device.
 
-**Project status** · Early development. The browser preview runs from source, and Windows is the desktop packaging target.
+**Project status** · Early development. Windows is the desktop release target.
 
-[Quick start](#quick-start) · [Writing a screenplay](#writing-a-screenplay) · [Preparing for production](#preparing-for-production) · [Dictation](#dictation) · [File formats](#file-formats) · [Development](#development) · [License](#license)
+[Download](#download-for-windows) · [Quick start](#quick-start) · [Writing a screenplay](#writing-a-screenplay) · [Preparing for production](#preparing-for-production) · [Dictation](#dictation) · [File formats](#file-formats) · [Development](#development) · [License](#license)
 
 ![A FILM BY homepage with a writer working by lamplight, buttons to start or open a screenplay, and the recent project list](docs/images/homepage.png)
 
@@ -21,6 +21,14 @@ A FILM BY is a free, offline-first screenwriting application for filmmakers, scr
 - **Production planning.** Build a crew roster across the 24 Crafts, assign cast and filming locations, build scene-linked shot lists, schedule shoot days, track expenses, and export call sheets.
 - **On-device dictation.** Speak into the screenplay using a compatible browser's local speech engine, or use Windows Voice Access to dictate directly into the desktop editor.
 - **Multilingual text.** The editor includes Courier Prime and bundles Noto Sans Telugu and Noto Sans Devanagari. The Fountain tests cover mixed-script text.
+
+## Download for Windows
+
+**[Download A FILM BY for Windows (64-bit)](https://github.com/vutikurishanmukha9/AFilmBy/releases/latest/download/AFilmBy-windows-x64-setup.exe)**
+
+Run `AFilmBy-windows-x64-setup.exe` and follow the installer prompts. A FILM BY is free to use without an account. The installer includes WebView2 for offline setup.
+
+The installer is unsigned, so Windows may display a publisher warning. The SHA-256 checksum and earlier versions are available on the [GitHub Releases page](https://github.com/vutikurishanmukha9/AFilmBy/releases).
 
 ## Quick start
 
@@ -156,6 +164,10 @@ The root npm manifest provides commands for both parts of the app. The frontend 
 | `npm run build` | Type-check and build the frontend |
 | `npm run preview` | Serve the production frontend build locally after building |
 | `npm run tauri info` | Inspect the desktop build environment |
+
+### Publish a Windows release
+
+Set the release version in `backend/tauri.conf.json`, `backend/Cargo.toml`, and the npm manifest and lockfile. Push the version commit and a matching tag such as `v0.1.0`. The **Windows release** workflow runs the tests, builds the Windows x64 installer, and publishes the installer and its SHA-256 checksum to GitHub Releases.
 
 ## Contributing
 
