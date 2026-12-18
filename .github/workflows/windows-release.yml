@@ -3,12 +3,21 @@ name: Windows release
 on:
   push:
     tags:
-      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag, such as v0.1.0
+        required: true
+        type: string
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
 permissions: {}
 
 concurrency:
-  group: release-${{ github.ref_name }}
+  group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -22,8 +31,14 @@ jobs:
       CARGO_TARGET_DIR: ${{ github.workspace }}/backend/target
       RUSTUP_TOOLCHAIN: stable
     steps:
+      - name: Check the tag format
+        run: |
+          if ($env:RELEASE_TAG -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') {
+            throw 'Use a version tag such as v0.1.0.'
+          }
       - uses: actions/checkout@v7
         with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
           persist-credentials: false
       - uses: actions/setup-node@v6
         with:
@@ -32,8 +47,8 @@ jobs:
       - name: Check the release version
         run: |
           $version = (Get-Content -Raw -LiteralPath 'backend/tauri.conf.json' | ConvertFrom-Json).version
-          if ($env:GITHUB_REF_NAME -cne "v$version") {
-            throw "Tag $env:GITHUB_REF_NAME must match the Tauri version v$version."
+          if ($env:RELEASE_TAG -cne "v$version") {
+            throw "Tag $env:RELEASE_TAG must match the Tauri version v$version."
           }
       - name: Set up Rust
         run: rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc
@@ -84,7 +99,7 @@ jobs:
         run: |
           installer=AFilmBy-windows-x64-setup.exe
           sha256sum --check "$installer.sha256"
-          tag="$GITHUB_REF_NAME"
+          tag="$RELEASE_TAG"
           if draft="$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null)"; then
             if [[ "$draft" == false ]]; then
               assets="$(gh release view "$tag" --json assets --jq '.assets[].name')"

@@ -167,7 +167,7 @@ The root npm manifest provides commands for both parts of the app. The frontend 
 
 ### Publish a Windows release
 
-Set the release version in `backend/tauri.conf.json`, `backend/Cargo.toml`, and the npm manifest and lockfile. Push the version commit and a matching tag such as `v0.1.0`. The **Windows release** workflow runs the tests, builds the Windows x64 installer, and publishes the installer and its SHA-256 checksum to GitHub Releases.
+Set the release version in `backend/tauri.conf.json`, `backend/Cargo.toml`, and the npm manifest and lockfile. Push the version commit and a matching tag such as `v0.1.0`. The **Windows release** workflow runs the tests, builds the Windows x64 installer, and publishes the installer and its SHA-256 checksum to GitHub Releases. You can also run the workflow manually with an existing version tag.
 
 ## Contributing
 
