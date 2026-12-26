@@ -72,7 +72,7 @@ jobs:
             await capture('01-A-FILM-BY-Screenplay-Editor.png')
 
             await button('Toggle page preview').click()
-            await page.locator('.screenplay-page').first().waitFor()
+            await page.getByRole('region', { name: 'Paginated screenplay preview' }).locator('.print-page').first().waitFor()
             await capture('03-A-FILM-BY-Page-Preview.png')
             await button('Toggle page preview').click()
 
