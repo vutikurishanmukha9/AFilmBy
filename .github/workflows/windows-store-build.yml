@@ -1,0 +1,133 @@
+name: Windows Store build
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/windows-store-build.yml'
+      - 'backend/**'
+      - 'frontend/**'
+      - 'packaging/msix/**'
+      - 'package*.json'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Package identity to use
+        type: choice
+        options:
+          - local-test
+          - store
+        default: local-test
+      package_version:
+        description: Optional four-part MSIX version override
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Windows x64 MSIX
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/backend/target
+      RUSTUP_TOOLCHAIN: stable
+      MSIX_MODE: ${{ inputs.mode || 'both' }}
+      MSIX_VERSION: ${{ inputs.package_version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Set up Rust
+        run: rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc
+      - name: Install dependencies and run frontend tests
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm test
+      - name: Build the release executable
+        run: npm run tauri build -- --target x86_64-pc-windows-msvc --no-bundle --ci
+      - name: Package the executable
+        run: |
+          $packageOptions = @{
+            ExecutablePath = Join-Path $env:CARGO_TARGET_DIR 'x86_64-pc-windows-msvc/release/a-filmby.exe'
+          }
+          if ($env:MSIX_VERSION) {
+            $packageOptions.PackageVersion = $env:MSIX_VERSION
+          }
+          if ($env:MSIX_MODE -ne 'store') {
+            ./packaging/msix/build-msix.ps1 @packageOptions -LocalTestIdentity
+          }
+          if ($env:MSIX_MODE -ne 'local-test') {
+            ./packaging/msix/build-msix.ps1 @packageOptions
+          }
+      - name: Upload the unsigned test MSIX
+        if: env.MSIX_MODE != 'store'
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-x64-msix-local-test
+          path: artifacts/msix/AFilmBy.LocalTest-*.msix
+          if-no-files-found: error
+      - name: Upload the unsigned Partner Center MSIX
+        if: env.MSIX_MODE != 'local-test'
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-x64-msix-store
+          path: artifacts/msix/SixFaces.AFilmBy-*.msix
+          if-no-files-found: error
+      - name: Sign and verify the test MSIX
+        if: env.MSIX_MODE != 'store'
+        shell: powershell
+        run: |
+          $testPackage = Get-ChildItem -LiteralPath 'artifacts/msix' -File -Filter 'AFilmBy.LocalTest-*.msix'
+          ./packaging/msix/sign-test-msix.ps1 -PackagePath $testPackage.FullName
+      - name: Run the Windows App Certification Kit
+        if: env.MSIX_MODE != 'store'
+        shell: powershell
+        timeout-minutes: 12
+        run: |
+          $signedPackage = Join-Path $env:RUNNER_TEMP 'afilmby-msix-test/AFilmBy.LocalTest-signed.msix'
+          if (-not (Test-Path -LiteralPath $signedPackage -PathType Leaf)) {
+            throw 'The signed test MSIX is unavailable.'
+          }
+          $kit = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/App Certification Kit/appcert.exe'
+          if (-not (Test-Path -LiteralPath $kit -PathType Leaf)) {
+            throw 'The Windows App Certification Kit is missing from this Windows runner.'
+          }
+          if ((Get-Process -Id $PID).SessionId -eq 0) {
+            throw 'The Windows App Certification Kit requires an active Windows user session.'
+          }
+          $report = Join-Path $env:RUNNER_TEMP 'afilmby-msix-test/AppCertification.xml'
+          & $kit reset
+          if ($LASTEXITCODE -ne 0) { throw 'The Windows App Certification Kit reset failed.' }
+          & $kit test -appxpackagepath $signedPackage -reportoutputpath $report
+          $kitExitCode = $LASTEXITCODE
+          if (Test-Path -LiteralPath $report -PathType Leaf) {
+            [xml]$appReport = Get-Content -Raw -LiteralPath $report
+            $result = $appReport.DocumentElement.GetAttribute('OVERALL_RESULT')
+            Write-Host "Certification report overall result: $result"
+            $failures = $appReport.SelectNodes('//*[@RESULT="FAIL" or @RESULT="FAILURE" or @RESULT="Fail"]')
+            foreach ($failure in $failures) { Write-Host $failure.OuterXml }
+          }
+          if ($kitExitCode -ne 0 -or $result -ne 'PASS') {
+            throw "The Windows App Certification Kit did not report a pass (exit code $kitExitCode)."
+          }
+      - name: Upload certification reports
+        if: ${{ !cancelled() && env.MSIX_MODE != 'store' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-app-certification-report
+          path: ${{ runner.temp }}/afilmby-msix-test/AppCertification.*
+          if-no-files-found: ignore
+      - name: Install and check an existing standalone project
+        if: ${{ !cancelled() && env.MSIX_MODE != 'store' }}
+        shell: powershell
+        run: |
+          $installed = Get-AppxPackage -Name 'AFilmBy.LocalTest'
+          if ($installed) { Remove-AppxPackage -Package $installed.PackageFullName }
+          $signedPackage = Join-Path $env:RUNNER_TEMP 'afilmby-msix-test/AFilmBy.LocalTest-signed.msix'
+          ./packaging/msix/test-install.ps1 -PackagePath $signedPackage
