@@ -79,14 +79,14 @@ jobs:
           name: windows-x64-msix-store
           path: artifacts/msix/SixFaces.AFilmBy-*.msix
           if-no-files-found: error
-      - name: Sign, install, and check an existing standalone project
+      - name: Sign and verify the test MSIX
         if: env.MSIX_MODE != 'store'
         shell: powershell
         run: |
           $testPackage = Get-ChildItem -LiteralPath 'artifacts/msix' -File -Filter 'AFilmBy.LocalTest-*.msix'
-          ./packaging/msix/test-install.ps1 -PackagePath $testPackage.FullName
+          ./packaging/msix/sign-test-msix.ps1 -PackagePath $testPackage.FullName
       - name: Run the Windows App Certification Kit
-        if: ${{ !cancelled() && env.MSIX_MODE != 'store' }}
+        if: env.MSIX_MODE != 'store'
         shell: powershell
         timeout-minutes: 12
         run: |
@@ -104,19 +104,18 @@ jobs:
           $report = Join-Path $env:RUNNER_TEMP 'afilmby-msix-test/AppCertification.xml'
           & $kit reset
           if ($LASTEXITCODE -ne 0) { throw 'The Windows App Certification Kit reset failed.' }
-          $installed = Get-AppxPackage -Name 'AFilmBy.LocalTest'
-          if ($installed) {
-            & $kit test -packagefullname $installed.PackageFullName -reportoutputpath $report
-          } else {
-            & $kit test -appxpackagepath $signedPackage -reportoutputpath $report
+          & $kit test -appxpackagepath $signedPackage -reportoutputpath $report
+          $kitExitCode = $LASTEXITCODE
+          if (Test-Path -LiteralPath $report -PathType Leaf) {
+            [xml]$appReport = Get-Content -Raw -LiteralPath $report
+            $result = $appReport.DocumentElement.GetAttribute('OVERALL_RESULT')
+            Write-Host "Certification report overall result: $result"
+            $failures = $appReport.SelectNodes('//*[@RESULT="FAIL" or @RESULT="FAILURE" or @RESULT="Fail"]')
+            foreach ($failure in $failures) { Write-Host $failure.OuterXml }
           }
-          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $report -PathType Leaf)) {
-            throw 'The Windows App Certification Kit did not complete successfully.'
+          if ($kitExitCode -ne 0 -or $result -ne 'PASS') {
+            throw "The Windows App Certification Kit did not report a pass (exit code $kitExitCode)."
           }
-          [xml]$appReport = Get-Content -Raw -LiteralPath $report
-          $result = $appReport.DocumentElement.GetAttribute('OVERALL_RESULT')
-          if ($result -ne 'PASS') { throw "The certification report did not report an overall PASS. Result: $result" }
-          Write-Host 'The Windows App Certification Kit report shows PASS.'
       - name: Upload certification reports
         if: ${{ !cancelled() && env.MSIX_MODE != 'store' }}
         uses: actions/upload-artifact@v7
@@ -124,3 +123,11 @@ jobs:
           name: windows-app-certification-report
           path: ${{ runner.temp }}/afilmby-msix-test/AppCertification.*
           if-no-files-found: ignore
+      - name: Install and check an existing standalone project
+        if: ${{ !cancelled() && env.MSIX_MODE != 'store' }}
+        shell: powershell
+        run: |
+          $installed = Get-AppxPackage -Name 'AFilmBy.LocalTest'
+          if ($installed) { Remove-AppxPackage -Package $installed.PackageFullName }
+          $signedPackage = Join-Path $env:RUNNER_TEMP 'afilmby-msix-test/AFilmBy.LocalTest-signed.msix'
+          ./packaging/msix/test-install.ps1 -PackagePath $signedPackage

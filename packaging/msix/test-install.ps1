@@ -9,7 +9,6 @@ if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_ACTIONS -ne 'tru
 $testDirectory = Join-Path $env:RUNNER_TEMP 'afilmby-msix-test'
 $installerDirectory = Join-Path $testDirectory 'standalone'
 $installer = Join-Path $testDirectory 'AFilmBy-windows-x64-setup.exe'
-$signedPackage = Join-Path $testDirectory 'AFilmBy.LocalTest-signed.msix'
 $workspaceDirectory = Join-Path $env:APPDATA 'com.afilmby.writer'
 $workspacePath = Join-Path $workspaceDirectory 'workspace.json'
 $projectTitle = 'Windows Package Migration Test'
@@ -17,11 +16,6 @@ $projectTitle = 'Windows Package Migration Test'
 if ((Test-Path -LiteralPath $workspaceDirectory) -or (Get-Process -Name 'a-filmby' -ErrorAction SilentlyContinue)) {
     throw 'The test requires a clean Windows user profile with no running copy of A FILM BY.'
 }
-$package = Get-Item -LiteralPath $PackagePath
-if ($package.Name -notlike 'AFilmBy.LocalTest-*.msix') {
-    throw 'The test accepts only packages created with the local test identity.'
-}
-
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 function Wait-ProjectWindow {
     $deadline = (Get-Date).AddSeconds(65)
@@ -52,28 +46,6 @@ function Close-TestApplication {
         }
     }
 }
-
-New-Item -ItemType Directory -Path $testDirectory | Out-Null
-Copy-Item -LiteralPath $package.FullName -Destination $signedPackage
-$sdkBin = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
-$signTool = Get-ChildItem -LiteralPath $sdkBin -Directory |
-    Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+$' } |
-    Sort-Object { [version]$_.Name } -Descending |
-    ForEach-Object { Join-Path $_.FullName 'x64\signtool.exe' } |
-    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
-    Select-Object -First 1
-if (-not $signTool) { throw 'The Windows SDK SignTool was not found.' }
-
-$subject = 'CN=A Film By Local Test'
-$certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject $subject `
-    -CertStoreLocation 'Cert:\CurrentUser\My' -KeyExportPolicy NonExportable -NotAfter (Get-Date).AddDays(7)
-$certificatePath = Join-Path $testDirectory 'AFilmBy.LocalTest.cer'
-Export-Certificate -Cert $certificate -FilePath $certificatePath | Out-Null
-Import-Certificate -FilePath $certificatePath -CertStoreLocation 'Cert:\LocalMachine\TrustedPeople' | Out-Null
-& $signTool sign /sha1 $certificate.Thumbprint /fd SHA256 $signedPackage
-if ($LASTEXITCODE -ne 0) { throw 'Signing the test MSIX failed.' }
-& $signTool verify /pa $signedPackage
-if ($LASTEXITCODE -ne 0) { throw 'The test MSIX signature did not validate.' }
 
 $release = 'https://github.com/vutikurishanmukha9/AFilmBy/releases/download/v0.1.1'
 foreach ($file in @('AFilmBy-windows-x64-setup.exe', 'AFilmBy-windows-x64-setup.exe.sha256')) {
@@ -111,7 +83,7 @@ try {
     Close-TestApplication -Application $standalone
 }
 
-Add-AppxPackage -Path $signedPackage
+Add-AppxPackage -Path $PackagePath
 $installed = Get-AppxPackage -Name 'AFilmBy.LocalTest'
 if (-not $installed) { throw 'The signed test package was not registered for the current user.' }
 Write-Host "Installed signed package $($installed.PackageFullName)."
@@ -119,7 +91,7 @@ Write-Host "Installed signed package $($installed.PackageFullName)."
 try {
     $appId = "$($installed.PackageFamilyName)!Writer"
     Start-Process -FilePath explorer.exe -ArgumentList "shell:AppsFolder\$appId"
-    $packaged = Wait-ProjectWindow
+    $null = Wait-ProjectWindow
     Write-Host 'The installed MSIX showed the same standalone project.'
     if ((Get-FileHash -LiteralPath $workspacePath).Hash -ne $workspaceHash) {
         throw 'The MSIX launch modified the original standalone workspace.'
