@@ -4,7 +4,7 @@ The production package uses Windows x64, Windows 11 version 22H2 or later, and t
 
 ## Build the package
 
-Pull requests that change the application or its packaging build an MSIX with a separate test identity. To build manually, run **Windows Store build** in GitHub Actions on the release commit. Choose `local-test` to use the same test identity, or `store` to use the Partner Center identity in the manifest. The workflow uploads the unsigned `.msix` as a build artifact. Microsoft signs the Store-distributed package.
+Pull requests that change the application or its packaging build unsigned MSIX files for both the test identity and the Partner Center identity. The Windows workflow signs its own test copy, checks whether the installed MSIX reads an existing standalone workspace, and attempts the Windows App Certification Kit run. To build manually, run **Windows Store build** in GitHub Actions on the release commit. Choose `local-test` for the test identity or `store` for the Partner Center identity. Microsoft signs the Store-distributed package.
 
 For a local build, install the Windows SDK in addition to the Rust, MSVC, and Node.js prerequisites in the README. Run from the repository root in PowerShell:
 
