@@ -1,0 +1,126 @@
+name: A FILM BY Store screenshots
+
+on:
+  push:
+    branches: ['codex/store-listing-screenshots']
+
+permissions:
+  contents: read
+
+jobs:
+  capture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Build the current A FILM BY frontend
+        run: |
+          npm ci
+          npm run build
+      - name: Set up the screenshot browser
+        run: |
+          npm install --no-save --package-lock=false playwright@1.58.2
+          npx playwright install --with-deps chromium
+      - name: Capture the app using a fictional sample project
+        run: |
+          node --input-type=module <<'NODE'
+          import { mkdir, writeFile } from 'node:fs/promises'
+          import { chromium } from 'playwright'
+          import { preview } from 'vite'
+
+          const server = await preview({
+            root: 'frontend',
+            preview: { host: '127.0.0.1', port: 4175, strictPort: true },
+          })
+          const browser = await chromium.launch()
+          try {
+            const page = await browser.newPage({
+              viewport: { width: 1536, height: 864 },
+              deviceScaleFactor: 1.25,
+              locale: 'en-US',
+              colorScheme: 'light',
+            })
+            page.setDefaultTimeout(15000)
+            await mkdir('store-screenshots')
+
+            const button = (name) => page.getByRole('button', { name, exact: true })
+            const capture = async (name) => {
+              await page.evaluate(() => document.fonts.ready.then(() => undefined))
+              await page.mouse.move(0, 0)
+              const png = await page.screenshot({ animations: 'disabled', scale: 'device' })
+              if (png.readUInt32BE(16) !== 1920 || png.readUInt32BE(20) !== 1080 || png.length >= 50_000_000) {
+                throw new Error('Invalid Store screenshot dimensions or size for ' + name)
+              }
+              await writeFile('store-screenshots/' + name, png)
+              console.log(name + ' | 1920x1080 PNG | ' + png.length + ' bytes')
+            }
+
+            await page.goto('http://127.0.0.1:4175/')
+            const sample = page.getByRole('button', { name: /The Last Train/ })
+            await sample.waitFor()
+            await capture('02-A-FILM-BY-Home.png')
+
+            await sample.click()
+            await page.getByText('RAILWAY STATION', { exact: true }).first().waitFor()
+            await page.getByText('Saved locally', { exact: true }).waitFor()
+            await capture('01-A-FILM-BY-Screenplay-Editor.png')
+
+            await button('Toggle page preview').click()
+            await page.locator('.screenplay-page').first().waitFor()
+            await capture('03-A-FILM-BY-Page-Preview.png')
+            await button('Toggle page preview').click()
+
+            await button('Production planner').click()
+            for (const [number, framing, description] of [
+              ['1A', 'Wide', 'Establish the empty platform and the station clock.'],
+              ['1B', 'Close-up', 'Ravi folds the ticket as a train sounds its horn.'],
+              ['1C', 'Medium', 'Meera steps into the light at the far end of the platform.'],
+            ]) {
+              await button('Add shot').click()
+              const form = page.getByRole('dialog', { name: 'Add shot' })
+              const scene = form.getByLabel('Scene', { exact: true })
+              await scene.selectOption('station')
+              await form.getByLabel('Shot number').fill(number)
+              await form.getByLabel('Framing').selectOption(framing)
+              await form.getByLabel('Shot description').fill(description)
+              await form.getByRole('button', { name: 'Add shot', exact: true }).click()
+              await form.waitFor({ state: 'hidden' })
+            }
+            await page.getByRole('table', { name: 'Shot list' }).waitFor()
+            await page.getByText('Saved locally', { exact: true }).waitFor()
+            await capture('04-A-FILM-BY-Production-Shot-List.png')
+
+            await button('Schedule').click()
+            await button('Add shoot day').click()
+            const day = page.getByRole('dialog', { name: 'Add shoot day' })
+            await day.getByLabel('Shoot day name').fill('Station night shoot')
+            await day.getByLabel('Shoot date').fill('2027-01-14')
+            await day.getByLabel('Crew call').fill('19:00')
+            await day.getByLabel('Meeting location').fill('East entrance, Platform 2')
+            await day.getByLabel('Production contact').fill('Production desk')
+            await day.getByLabel('Day notes').fill('Keep the platform clear between setups.')
+            await day.getByLabel('Add a scene').selectOption('station')
+            await day.getByRole('button', { name: 'Add shoot day', exact: true }).click()
+            await day.waitFor({ state: 'hidden' })
+
+            await button('Call sheets').click()
+            await page.getByRole('article', { name: 'Call sheet preview' }).waitFor()
+            await page.getByText('Saved locally', { exact: true }).waitFor()
+            await capture('05-A-FILM-BY-Call-Sheet.png')
+          } finally {
+            await browser.close()
+            server.httpServer.close()
+          }
+          NODE
+      - name: Upload the 5 Store listing PNGs
+        uses: actions/upload-artifact@v7
+        with:
+          name: A-FILM-BY-Store-Screenshots
+          path: store-screenshots/*.png
+          if-no-files-found: error
